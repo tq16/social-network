@@ -1,0 +1,63 @@
+package main
+
+import (
+	"log"
+	"net/http"
+	"os"
+	"time"
+
+	"social-network/auth"
+	"social-network/db"
+	"social-network/sessions"
+	"social-network/users"
+)
+
+func main() {
+	databasePath := getenv("DB_PATH", "social-network.db")
+	port := getenv("PORT", "8080")
+
+	database, err := db.Open(databasePath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer database.Close()
+
+	if err := db.Migrate(database); err != nil {
+		log.Fatal(err)
+	}
+
+	userRepo := users.NewRepository(database)
+	sessionRepo := sessions.NewRepository(database)
+	authHandler := auth.NewHandler(userRepo, sessionRepo, 7*24*time.Hour)
+	authMiddleware := auth.NewMiddleware(sessionRepo)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("POST /auth/register", authHandler.Register)
+	mux.HandleFunc("POST /auth/login", authHandler.Login)
+	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
+	mux.Handle("GET /auth/me", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.Me)))
+
+	server := &http.Server{
+		Addr:         ":" + port,
+		Handler:      mux,
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  30 * time.Second,
+	}
+
+	log.Printf("server running on http://localhost:%s", port)
+	log.Fatal(server.ListenAndServe())
+}
+
+func getenv(key, fallback string) string {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+
+	return value
+}
