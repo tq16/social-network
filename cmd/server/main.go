@@ -10,6 +10,7 @@ import (
 	"social-network/db"
 	"social-network/sessions"
 	"social-network/users"
+	ws "social-network/websocket"
 )
 
 func main() {
@@ -28,7 +29,9 @@ func main() {
 
 	userRepo := users.NewRepository(database)
 	sessionRepo := sessions.NewRepository(database)
-	authHandler := auth.NewHandler(userRepo, sessionRepo, 7*24*time.Hour)
+	hub := ws.NewHub()
+	go hub.Run()
+	authHandler := auth.NewHandler(userRepo, sessionRepo, 7*24*time.Hour, hub)
 	authMiddleware := auth.NewMiddleware(sessionRepo)
 
 	mux := http.NewServeMux()
@@ -40,6 +43,11 @@ func main() {
 	mux.HandleFunc("POST /auth/login", authHandler.Login)
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
 	mux.Handle("GET /auth/me", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.Me)))
+
+	mux.Handle(
+		"GET /ws",
+		authMiddleware.RequireAuth(http.HandlerFunc(authHandler.WSHandler)),
+	)
 
 	server := &http.Server{
 		Addr:         ":" + port,

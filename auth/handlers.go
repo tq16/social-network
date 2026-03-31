@@ -11,23 +11,37 @@ import (
 
 	"social-network/sessions"
 	"social-network/users"
+	ws "social-network/websocket"
 
 	"golang.org/x/crypto/bcrypt"
 )
 
+// Handler holds all dependencies for auth HTTP handlers.
+// Hub is the only new field — everything else is unchanged.
 type Handler struct {
 	Users      *users.Repository
 	Sessions   *sessions.Repository
 	SessionTTL time.Duration
+	Hub        *ws.Hub // WebSocket hub — used by WSHandler in ws_handler.go
 }
 
-func NewHandler(userRepo *users.Repository, sessionRepo *sessions.Repository, sessionTTL time.Duration) *Handler {
+// NewHandler now accepts hub as the last argument.
+// Update the call in main.go: auth.NewHandler(userRepo, sessionRepo, ttl, hub)
+func NewHandler(
+	userRepo    *users.Repository,
+	sessionRepo *sessions.Repository,
+	sessionTTL  time.Duration,
+	hub         *ws.Hub,
+) *Handler {
 	return &Handler{
 		Users:      userRepo,
 		Sessions:   sessionRepo,
 		SessionTTL: sessionTTL,
+		Hub:        hub,
 	}
 }
+
+// ── Everything below this line is IDENTICAL to your original handlers.go ──
 
 type registerRequest struct {
 	Email       string `json:"email"`
@@ -103,7 +117,6 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusConflict, "email or nickname already exists")
 			return
 		}
-
 		writeJSONError(w, http.StatusInternalServerError, "failed to create user")
 		return
 	}
@@ -133,7 +146,6 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
 			return
 		}
-
 		writeJSONError(w, http.StatusInternalServerError, "failed to get user")
 		return
 	}
@@ -162,9 +174,7 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		_ = h.Sessions.Delete(cookie.Value)
 	}
-
 	sessions.ClearCookie(w)
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"message": "logout successful",
 	})
@@ -203,7 +213,6 @@ func optionalString(value string) *string {
 	if trimmed == "" {
 		return nil
 	}
-
 	return &trimmed
 }
 
