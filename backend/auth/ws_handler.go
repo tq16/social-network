@@ -7,7 +7,7 @@ package auth
 import (
 	"net/http"
 
-	ws "social-network/websocket"
+	ws "social-network/backend/websocket"
 )
 
 // WSHandler upgrades the HTTP connection to WebSocket.

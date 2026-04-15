@@ -6,11 +6,11 @@ import (
 	"os"
 	"time"
 
-	"social-network/auth"
-	"social-network/db"
-	"social-network/sessions"
-	"social-network/users"
-	ws "social-network/websocket"
+	"social-network/backend/auth"
+	"social-network/backend/db"
+	"social-network/backend/sessions"
+	"social-network/backend/users"
+	ws "social-network/backend/websocket"
 )
 
 func main() {
