@@ -1,131 +1,317 @@
-import { useState, useCallback } from "react";
-import { useWebSocket, MSG_TYPES, NOTIF_TYPES } from "./hooks/useWebSocket";
+import { useEffect, useState } from "react";
 
-// ─── Demo App ─────────────────────────────────────────────────────────────────
-// This is a minimal test page so you can verify the WebSocket hook works.
-// Replace this with your real UI once everything is confirmed working.
+const initialRegisterForm = {
+  email: "",
+  password: "",
+  first_name: "",
+  last_name: "",
+  date_of_birth: "",
+  avatar_url: "",
+  nickname: "",
+  about_me: "",
+  is_private: false,
+};
+
+const initialLoginForm = {
+  login: "",
+  password: "",
+};
 
 export default function App() {
-  const [messages, setMessages]       = useState([]);
-  const [notifications, setNotifs]    = useState([]);
-  const [toUserID, setToUserID]       = useState("");
-  const [text, setText]               = useState("");
+  const [registerForm, setRegisterForm] = useState(initialRegisterForm);
+  const [loginForm, setLoginForm] = useState(initialLoginForm);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [status, setStatus] = useState("Checking current session...");
+  const [loading, setLoading] = useState(false);
 
-  // ── Handlers — called by the hook when messages arrive ──────────────────
-  const onPrivateMessage = useCallback((msg) => {
-    setMessages((prev) => [...prev, msg]);
+  useEffect(() => {
+    void loadCurrentUser();
   }, []);
 
-  const onNotification = useCallback((msg) => {
-    setNotifs((prev) => [...prev, msg]);
-  }, []);
+  async function request(path, options = {}) {
+    const response = await fetch(path, {
+      method: options.method || "GET",
+      headers: {
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      credentials: "include",
+    });
 
-  const onStatusUpdate = useCallback((msg) => {
-    console.log(`user ${msg.from_id} is now ${msg.payload}`);
-  }, []);
+    const text = await response.text();
+    const data = text ? JSON.parse(text) : null;
 
-  // ── Hook ──────────────────────────────────────────────────────────────────
-  const { isConnected, isUserOnline, sendPrivateMessage, onlineUsers } =
-    useWebSocket({ onPrivateMessage, onNotification, onStatusUpdate });
+    if (!response.ok) {
+      throw new Error(data?.error || `Request failed with status ${response.status}`);
+    }
 
-  // ── Send ──────────────────────────────────────────────────────────────────
-  const handleSend = () => {
-    if (!toUserID || !text) return;
-    sendPrivateMessage(Number(toUserID), text);
-    setText("");
-  };
+    return data;
+  }
 
-  // ── UI ────────────────────────────────────────────────────────────────────
+  async function loadCurrentUser() {
+    try {
+      const data = await request("/auth/me");
+      setCurrentUser(data.user);
+      setStatus("Session is active.");
+    } catch {
+      setCurrentUser(null);
+      setStatus("No active session.");
+    }
+  }
+
+  async function handleRegister(event) {
+    event.preventDefault();
+    setLoading(true);
+
+    try {
+      const data = await request("/auth/register", {
+        method: "POST",
+        body: registerForm,
+      });
+
+      setStatus(data.message || "User registered successfully.");
+      setRegisterForm(initialRegisterForm);
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLogin(event) {
+    event.preventDefault();
+    setLoading(true);
+
+    try {
+      const data = await request("/auth/login", {
+        method: "POST",
+        body: loginForm,
+      });
+
+      setCurrentUser(data.user || null);
+      setStatus(data.message || "Login successful.");
+      setLoginForm(initialLoginForm);
+      await loadCurrentUser();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLogout() {
+    setLoading(true);
+
+    try {
+      const data = await request("/auth/logout", { method: "POST" });
+      setCurrentUser(null);
+      setStatus(data.message || "Logout successful.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRefreshMe() {
+    setLoading(true);
+
+    try {
+      await loadCurrentUser();
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function updateRegisterField(event) {
+    const { name, value, type, checked } = event.target;
+    setRegisterForm((prev) => ({
+      ...prev,
+      [name]: type === "checkbox" ? checked : value,
+    }));
+  }
+
+  function updateLoginField(event) {
+    const { name, value } = event.target;
+    setLoginForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
+
   return (
-    <div style={{ fontFamily: "sans-serif", maxWidth: 600, margin: "40px auto", padding: "0 20px" }}>
+    <main className="page">
+      <section className="hero">
+        <p className="eyebrow">Backend Auth Tester</p>
+        <h1>Register, log in, check session, and log out.</h1>
+        <p className="subtitle">
+          This page is only for testing your Go auth routes quickly while you build the
+          social network backend.
+        </p>
+      </section>
 
-      {/* Connection status */}
-      <div style={{
-        display: "inline-block",
-        padding: "4px 12px",
-        borderRadius: 99,
-        background: isConnected ? "#d1fae5" : "#fee2e2",
-        color: isConnected ? "#065f46" : "#991b1b",
-        fontSize: 13,
-        marginBottom: 24,
-      }}>
-        {isConnected ? "WebSocket connected" : "WebSocket disconnected"}
-      </div>
-
-      {/* Online users */}
-      <div style={{ marginBottom: 24 }}>
-        <strong>Online users:</strong>{" "}
-        {onlineUsers.size === 0
-          ? "none"
-          : [...onlineUsers].join(", ")}
-      </div>
-
-      {/* Send a private message */}
-      <div style={{ marginBottom: 24 }}>
-        <h3 style={{ marginBottom: 8 }}>Send private message</h3>
-        <div style={{ display: "flex", gap: 8 }}>
-          <input
-            type="number"
-            placeholder="to_id (user ID)"
-            value={toUserID}
-            onChange={(e) => setToUserID(e.target.value)}
-            style={{ width: 140, padding: "6px 10px", borderRadius: 6, border: "1px solid #ccc" }}
-          />
-          <input
-            type="text"
-            placeholder="message"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSend()}
-            style={{ flex: 1, padding: "6px 10px", borderRadius: 6, border: "1px solid #ccc" }}
-          />
-          <button
-            onClick={handleSend}
-            disabled={!isConnected}
-            style={{
-              padding: "6px 16px", borderRadius: 6,
-              background: isConnected ? "#6366f1" : "#ccc",
-              color: "#fff", border: "none", cursor: isConnected ? "pointer" : "default",
-            }}
-          >
-            Send
+      <section className="status-card">
+        <div>
+          <h2>Session Status</h2>
+          <p>{status}</p>
+        </div>
+        <div className="status-actions">
+          <button onClick={handleRefreshMe} disabled={loading}>
+            Refresh /auth/me
+          </button>
+          <button onClick={handleLogout} disabled={loading}>
+            Logout
           </button>
         </div>
-      </div>
+      </section>
 
-      {/* Received messages */}
-      <div style={{ marginBottom: 24 }}>
-        <h3 style={{ marginBottom: 8 }}>Received messages</h3>
-        {messages.length === 0 ? (
-          <p style={{ color: "#888", fontSize: 14 }}>No messages yet</p>
+      <section className="current-user-card">
+        <h2>Current User</h2>
+        {currentUser ? (
+          <pre>{JSON.stringify(currentUser, null, 2)}</pre>
         ) : (
-          messages.map((msg, i) => (
-            <div key={i} style={{
-              padding: "8px 12px", marginBottom: 6,
-              background: "#f3f4f6", borderRadius: 6, fontSize: 14,
-            }}>
-              <strong>from {msg.from_id}:</strong> {msg.payload}
-            </div>
-          ))
+          <p>No logged-in user yet.</p>
         )}
-      </div>
+      </section>
 
-      {/* Notifications */}
-      <div>
-        <h3 style={{ marginBottom: 8 }}>Notifications</h3>
-        {notifications.length === 0 ? (
-          <p style={{ color: "#888", fontSize: 14 }}>No notifications yet</p>
-        ) : (
-          notifications.map((n, i) => (
-            <div key={i} style={{
-              padding: "8px 12px", marginBottom: 6,
-              background: "#fef9c3", borderRadius: 6, fontSize: 14,
-            }}>
-              {n.payload} from user {n.from_id}
-            </div>
-          ))
-        )}
-      </div>
-    </div>
+      <section className="forms-grid">
+        <form className="panel" onSubmit={handleRegister}>
+          <h2>Register</h2>
+
+          <label>
+            Email
+            <input
+              name="email"
+              type="email"
+              value={registerForm.email}
+              onChange={updateRegisterField}
+              required
+            />
+          </label>
+
+          <label>
+            Password
+            <input
+              name="password"
+              type="password"
+              value={registerForm.password}
+              onChange={updateRegisterField}
+              required
+            />
+          </label>
+
+          <label>
+            First Name
+            <input
+              name="first_name"
+              value={registerForm.first_name}
+              onChange={updateRegisterField}
+              required
+            />
+          </label>
+
+          <label>
+            Last Name
+            <input
+              name="last_name"
+              value={registerForm.last_name}
+              onChange={updateRegisterField}
+              required
+            />
+          </label>
+
+          <label>
+            Date Of Birth
+            <input
+              name="date_of_birth"
+              type="date"
+              value={registerForm.date_of_birth}
+              onChange={updateRegisterField}
+              required
+            />
+          </label>
+
+          <label>
+            Avatar URL
+            <input
+              name="avatar_url"
+              value={registerForm.avatar_url}
+              onChange={updateRegisterField}
+            />
+          </label>
+
+          <label>
+            Nickname
+            <input
+              name="nickname"
+              value={registerForm.nickname}
+              onChange={updateRegisterField}
+            />
+          </label>
+
+          <label>
+            About Me
+            <textarea
+              name="about_me"
+              value={registerForm.about_me}
+              onChange={updateRegisterField}
+              rows="4"
+            />
+          </label>
+
+          <label className="checkbox-row">
+            <input
+              name="is_private"
+              type="checkbox"
+              checked={registerForm.is_private}
+              onChange={updateRegisterField}
+            />
+            Private profile
+          </label>
+
+          <button type="submit" disabled={loading}>
+            Register
+          </button>
+        </form>
+
+        <form className="panel" onSubmit={handleLogin}>
+          <h2>Login</h2>
+
+          <label>
+            Email or Nickname
+            <input
+              name="login"
+              value={loginForm.login}
+              onChange={updateLoginField}
+              required
+            />
+          </label>
+
+          <label>
+            Password
+            <input
+              name="password"
+              type="password"
+              value={loginForm.password}
+              onChange={updateLoginField}
+              required
+            />
+          </label>
+
+          <button type="submit" disabled={loading}>
+            Login
+          </button>
+
+          <div className="help-box">
+            <strong>Quick flow</strong>
+            <p>1. Register a user.</p>
+            <p>2. Log in with email or nickname.</p>
+            <p>3. Click refresh to test the session cookie.</p>
+            <p>4. Logout and confirm `/auth/me` stops working.</p>
+          </div>
+        </form>
+      </section>
+    </main>
   );
 }
