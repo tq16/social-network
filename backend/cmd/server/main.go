@@ -8,6 +8,7 @@ import (
 
 	"social-network/backend/auth"
 	"social-network/backend/db"
+	"social-network/backend/posts"
 	"social-network/backend/sessions"
 	"social-network/backend/users"
 	ws "social-network/backend/websocket"
@@ -33,21 +34,29 @@ func main() {
 	go hub.Run()
 	authHandler := auth.NewHandler(userRepo, sessionRepo, 7*24*time.Hour, hub)
 	authMiddleware := auth.NewMiddleware(sessionRepo)
+	postRepo := posts.NewRepository(database)
+	postHandler := &posts.Handler{Posts: postRepo}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+
+	// Auth
 	mux.HandleFunc("POST /auth/register", authHandler.Register)
 	mux.HandleFunc("POST /auth/login", authHandler.Login)
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
 	mux.Handle("GET /auth/me", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.Me)))
 
-	mux.Handle(
-		"GET /ws",
-		authMiddleware.RequireAuth(http.HandlerFunc(authHandler.WSHandler)),
-	)
+	// WebSocket
+	mux.Handle("GET /ws", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.WSHandler)))
+
+	// Posts
+	mux.Handle("POST /posts", authMiddleware.RequireAuth(http.HandlerFunc(postHandler.CreatePost)))
+	mux.Handle("DELETE /posts/{id}", authMiddleware.RequireAuth(http.HandlerFunc(postHandler.DeletePost)))
+	mux.Handle("GET /feed", authMiddleware.RequireAuth(http.HandlerFunc(postHandler.GetFeed)))
+	mux.Handle("GET /users/{id}/posts", authMiddleware.RequireAuth(http.HandlerFunc(postHandler.GetUserPosts)))
 
 	server := &http.Server{
 		Addr:         ":" + port,
@@ -66,6 +75,5 @@ func getenv(key, fallback string) string {
 	if value == "" {
 		return fallback
 	}
-
 	return value
 }
