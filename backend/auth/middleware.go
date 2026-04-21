@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/http"
 
-	"social-network/sessions"
+	"social-network/backend/sessions"
 )
 
 type contextKey string

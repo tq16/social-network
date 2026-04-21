@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"social-network/auth"
-	"social-network/users"
+	"social-network/backend/auth"
+	"social-network/backend/users"
 )
 
 type Handler struct {

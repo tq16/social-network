@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"social-network/sessions"
-	"social-network/users"
-	ws "social-network/websocket"
+	"social-network/backend/sessions"
+	"social-network/backend/users"
+	ws "social-network/backend/websocket"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -28,10 +28,10 @@ type Handler struct {
 // NewHandler now accepts hub as the last argument.
 // Update the call in main.go: auth.NewHandler(userRepo, sessionRepo, ttl, hub)
 func NewHandler(
-	userRepo    *users.Repository,
+	userRepo *users.Repository,
 	sessionRepo *sessions.Repository,
-	sessionTTL  time.Duration,
-	hub         *ws.Hub,
+	sessionTTL time.Duration,
+	hub *ws.Hub,
 ) *Handler {
 	return &Handler{
 		Users:      userRepo,

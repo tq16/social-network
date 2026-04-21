@@ -10,10 +10,10 @@ import (
 )
 
 const (
-	pongWait       = 60 * time.Second        // close if no pong within this window
-	pingPeriod     = (pongWait * 9) / 10     // send ping this often (~54s)
-	maxMessageSize = 4096                    // max bytes per incoming message
-	sendBufferSize = 256                     // outbound messages buffered per client
+	pongWait       = 60 * time.Second    // close if no pong within this window
+	pingPeriod     = (pongWait * 9) / 10 // send ping this often (~54s)
+	maxMessageSize = 4096                // max bytes per incoming message
+	sendBufferSize = 256                 // outbound messages buffered per client
 )
 
 // upgrader promotes a plain HTTP connection to WebSocket.
@@ -56,10 +56,10 @@ func ServeWS(hub *Hub, w http.ResponseWriter, r *http.Request, userID int64) {
 		send:   make(chan []byte, sendBufferSize),
 	}
 
-	hub.register <- client  // tell the hub a new client is here
+	hub.register <- client // tell the hub a new client is here
 
-	go client.writePump()   // one goroutine owns all writes
-	client.readPump()       // this goroutine owns all reads (blocks until close)
+	go client.writePump() // one goroutine owns all writes
+	client.readPump()     // this goroutine owns all reads (blocks until close)
 }
 
 // ─── Read pump ───────────────────────────────────────────────────────────────
@@ -102,6 +102,11 @@ func (c *Client) readPump() {
 		// Always override these server-side — never trust the client.
 		msg.FromID = c.UserID
 		msg.Timestamp = time.Now().UnixMilli()
+
+		if msg.Type == "" {
+			log.Printf("[ws] message with no type from user %d, dropping", c.UserID)
+			continue
+		}
 
 		c.hub.broadcast <- &msg
 	}
