@@ -7,6 +7,9 @@ export default defineConfig({
     proxy: {
       '/ws':   { target: 'ws://localhost:8080', ws: true },
       '/auth': { target: 'http://localhost:8080', changeOrigin: true },
+      '/follow': { target: 'http://localhost:8080', changeOrigin: true },
+      '/follow-requests': { target: 'http://localhost:8080', changeOrigin: true },
+      '/users': { target: 'http://localhost:8080', changeOrigin: true },
     }
   }
 })

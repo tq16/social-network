@@ -8,6 +8,7 @@ import (
 
 	"social-network/auth"
 	"social-network/db"
+	"social-network/follow"
 	"social-network/sessions"
 	"social-network/users"
 	ws "social-network/websocket"
@@ -29,9 +30,11 @@ func main() {
 
 	userRepo := users.NewRepository(database)
 	sessionRepo := sessions.NewRepository(database)
+	followRepo := follow.NewRepository(database)
 	hub := ws.NewHub()
 	go hub.Run()
 	authHandler := auth.NewHandler(userRepo, sessionRepo, 7*24*time.Hour, hub)
+	followHandler := follow.NewHandler(followRepo, userRepo)
 	authMiddleware := auth.NewMiddleware(sessionRepo)
 
 	mux := http.NewServeMux()
@@ -43,6 +46,22 @@ func main() {
 	mux.HandleFunc("POST /auth/login", authHandler.Login)
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
 	mux.Handle("GET /auth/me", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.Me)))
+	mux.Handle("POST /follow/{id}", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.FollowUser)))
+	mux.Handle("DELETE /follow/{id}", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.UnfollowUser)))
+	mux.Handle(
+		"GET /follow-requests",
+		authMiddleware.RequireAuth(http.HandlerFunc(followHandler.ListPendingRequests)),
+	)
+	mux.Handle(
+		"POST /follow-requests/{id}/accept",
+		authMiddleware.RequireAuth(http.HandlerFunc(followHandler.AcceptRequest)),
+	)
+	mux.Handle(
+		"POST /follow-requests/{id}/reject",
+		authMiddleware.RequireAuth(http.HandlerFunc(followHandler.RejectRequest)),
+	)
+	mux.Handle("GET /users/{id}/followers", http.HandlerFunc(followHandler.ListFollowers))
+	mux.Handle("GET /users/{id}/following", http.HandlerFunc(followHandler.ListFollowing))
 
 	mux.Handle(
 		"GET /ws",
