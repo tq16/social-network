@@ -10,6 +10,8 @@ export default defineConfig({
       '/follow': { target: 'http://localhost:8080', changeOrigin: true },
       '/follow-requests': { target: 'http://localhost:8080', changeOrigin: true },
       '/users': { target: 'http://localhost:8080', changeOrigin: true },
+      '/posts': { target: 'http://localhost:8080', changeOrigin: true },
+      '/feed': { target: 'http://localhost:8080', changeOrigin: true },
     }
   }
 })

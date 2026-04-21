@@ -17,8 +17,28 @@ const initialLoginForm = {
   password: "",
 };
 
+const initialPostForm = {
+  content: "",
+  image_url: "",
+  privacy: "public",
+};
+
 function getCurrentPath() {
   return window.location.pathname || "/";
+}
+
+function displayName(user) {
+  if (!user) {
+    return "Guest";
+  }
+  return user.nickname || `${user.first_name} ${user.last_name}`;
+}
+
+function initials(user) {
+  if (!user) {
+    return "?";
+  }
+  return `${user.first_name?.[0] || ""}${user.last_name?.[0] || ""}`.toUpperCase() || "?";
 }
 
 export default function App() {
@@ -29,6 +49,8 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [registerForm, setRegisterForm] = useState(initialRegisterForm);
   const [loginForm, setLoginForm] = useState(initialLoginForm);
+  const [postForm, setPostForm] = useState(initialPostForm);
+  const [feed, setFeed] = useState([]);
   const [followTargetID, setFollowTargetID] = useState("");
   const [inspectUserID, setInspectUserID] = useState("");
   const [pendingRequests, setPendingRequests] = useState([]);
@@ -63,6 +85,14 @@ export default function App() {
     }
   }, [currentUser, path, sessionReady]);
 
+  useEffect(() => {
+    if (currentUser) {
+      void loadFeed();
+    } else {
+      setFeed([]);
+    }
+  }, [currentUser]);
+
   async function request(pathname, options = {}) {
     const response = await fetch(pathname, {
       method: options.method || "GET",
@@ -78,7 +108,7 @@ export default function App() {
     const data = text ? JSON.parse(text) : null;
 
     if (!response.ok) {
-      throw new Error(data?.error || `Request failed with status ${response.status}`);
+      throw new Error(data?.error || text || `Request failed with status ${response.status}`);
     }
 
     return data;
@@ -88,7 +118,7 @@ export default function App() {
     try {
       const data = await request("/auth/me");
       setCurrentUser(data.user);
-      setStatus("Session restored successfully.");
+      setStatus("Session restored.");
     } catch {
       setCurrentUser(null);
       setStatus("No active session.");
@@ -175,6 +205,55 @@ export default function App() {
     }
   }
 
+  async function loadFeed() {
+    try {
+      const data = await request("/feed");
+      setFeed(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function handleCreatePost(event) {
+    event.preventDefault();
+    if (!postForm.content.trim()) {
+      setStatus("Post content is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await request("/posts", {
+        method: "POST",
+        body: {
+          content: postForm.content,
+          image_url: postForm.image_url.trim() || undefined,
+          privacy: postForm.privacy,
+        },
+      });
+      setPostForm(initialPostForm);
+      setStatus("Post created.");
+      await loadFeed();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeletePost(postID) {
+    setLoading(true);
+    try {
+      await request(`/posts/${postID}`, { method: "DELETE" });
+      setStatus("Post deleted.");
+      await loadFeed();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleSendFollow(event) {
     event.preventDefault();
     if (!followTargetID) {
@@ -204,6 +283,7 @@ export default function App() {
     try {
       const data = await request(`/follow/${followTargetID}`, { method: "DELETE" });
       setStatus(data.message || "Unfollowed successfully.");
+      await loadFeed();
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -232,6 +312,7 @@ export default function App() {
       });
       setStatus(data.message || `Request ${action}ed.`);
       await handleLoadRequestsAfterDecision();
+      await loadFeed();
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -298,12 +379,20 @@ export default function App() {
     }));
   }
 
+  function updatePostField(event) {
+    const { name, value } = event.target;
+    setPostForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
+
   if (!sessionReady) {
     return (
-      <main className="shell">
-        <section className="loading-card">
-          <p className="eyebrow">Social Network SPA</p>
-          <h1>Loading session...</h1>
+      <main className="auth-shell">
+        <section className="auth-card loading-card">
+          <p className="eyebrow">Social Network</p>
+          <h1>Loading your session</h1>
           <p>{status}</p>
         </section>
       </main>
@@ -311,195 +400,132 @@ export default function App() {
   }
 
   return (
-    <main className="shell">
-      <header className="topbar">
-        <div>
-          <p className="eyebrow">Social Network SPA</p>
-          <h1>Simple auth pages with session cookies</h1>
-        </div>
-
-        <nav className="nav-links">
-          <button
-            className={path === "/" ? "nav-button active" : "nav-button"}
-            onClick={() => navigate("/")}
-            type="button"
-          >
-            Home
+    <main className={currentUser ? "app-shell" : "auth-shell"}>
+      {currentUser ? (
+        <header className="app-header">
+          <button className="brand" type="button" onClick={() => navigate("/")}>
+            <span className="brand-mark">SN</span>
+            <span>Social Network</span>
           </button>
-          <button
-            className={path === "/login" ? "nav-button active" : "nav-button"}
-            onClick={() => navigate("/login")}
-            type="button"
-          >
-            Login
-          </button>
-          <button
-            className={path === "/register" ? "nav-button active" : "nav-button"}
-            onClick={() => navigate("/register")}
-            type="button"
-          >
-            Register
-          </button>
-        </nav>
-      </header>
-
-      <section className="status-banner">
-        <strong>Status:</strong> {status}
-      </section>
-
-      {path === "/register" ? (
-        <RegisterPage
-          form={registerForm}
-          loading={loading}
-          onChange={updateRegisterField}
-          onSubmit={handleRegister}
-          onGoLogin={() => navigate("/login")}
-        />
+          <nav className="top-nav">
+            <button className="top-nav-item active" type="button" onClick={() => navigate("/")}>
+              Home
+            </button>
+            <button className="top-nav-item" type="button" onClick={handleRefreshMe}>
+              Check Session
+            </button>
+          </nav>
+          <div className="header-profile">
+            <span className="avatar small">{initials(currentUser)}</span>
+            <span>{displayName(currentUser)}</span>
+            <button className="ghost-button" onClick={handleLogout} disabled={loading} type="button">
+              Logout
+            </button>
+          </div>
+        </header>
       ) : null}
 
-      {path === "/login" ? (
-        <LoginPage
-          form={loginForm}
-          loading={loading}
-          onChange={updateLoginField}
-          onSubmit={handleLogin}
-          onGoRegister={() => navigate("/register")}
-        />
-      ) : null}
+      {!currentUser ? (
+        <>
+          <section className="auth-hero">
+            <p className="eyebrow">Student Social Network</p>
+            <h1>Test auth like a real app.</h1>
+            <p>
+              Register, log in, and keep your session with cookies while the Go backend handles
+              the important work.
+            </p>
+          </section>
 
-      {path === "/" ? (
+          <section className="auth-panel">
+            <div className="auth-tabs">
+              <button
+                className={path === "/login" ? "auth-tab active" : "auth-tab"}
+                type="button"
+                onClick={() => navigate("/login")}
+              >
+                Login
+              </button>
+              <button
+                className={path === "/register" ? "auth-tab active" : "auth-tab"}
+                type="button"
+                onClick={() => navigate("/register")}
+              >
+                Register
+              </button>
+            </div>
+
+            <StatusPill status={status} />
+
+            {path === "/register" ? (
+              <RegisterPage
+                form={registerForm}
+                loading={loading}
+                onChange={updateRegisterField}
+                onSubmit={handleRegister}
+                onGoLogin={() => navigate("/login")}
+              />
+            ) : (
+              <LoginPage
+                form={loginForm}
+                loading={loading}
+                onChange={updateLoginField}
+                onSubmit={handleLogin}
+                onGoRegister={() => navigate("/register")}
+              />
+            )}
+          </section>
+        </>
+      ) : (
         <HomePage
           currentUser={currentUser}
+          status={status}
+          postForm={postForm}
+          feed={feed}
           followTargetID={followTargetID}
           inspectUserID={inspectUserID}
           pendingRequests={pendingRequests}
           followers={followers}
           following={following}
           loading={loading}
+          onPostChange={updatePostField}
+          onCreatePost={handleCreatePost}
+          onDeletePost={handleDeletePost}
+          onLoadFeed={loadFeed}
           onFollowTargetChange={setFollowTargetID}
           onInspectUserChange={setInspectUserID}
-          onRefreshMe={handleRefreshMe}
-          onLogout={handleLogout}
           onSendFollow={handleSendFollow}
           onUnfollow={handleUnfollow}
           onLoadRequests={handleLoadRequests}
           onRequestDecision={handleRequestDecision}
           onLoadFollowers={handleLoadFollowers}
           onLoadFollowing={handleLoadFollowing}
-          onGoLogin={() => navigate("/login")}
-          onGoRegister={() => navigate("/register")}
         />
-      ) : null}
+      )}
     </main>
+  );
+}
+
+function StatusPill({ status }) {
+  return (
+    <div className="status-pill">
+      <span className="status-dot" />
+      <span>{status}</span>
+    </div>
   );
 }
 
 function RegisterPage({ form, loading, onChange, onSubmit, onGoLogin }) {
   return (
-    <section className="content-grid">
-      <article className="panel intro-panel">
+    <form className="auth-form" onSubmit={onSubmit}>
+      <div>
         <h2>Create account</h2>
-        <p>
-          This page calls your Go backend at <code>/auth/register</code>. After a successful
-          register, it sends you to the login page like a normal SPA flow.
-        </p>
-        <button type="button" onClick={onGoLogin}>
-          Already have an account?
-        </button>
-      </article>
+        <p>Use the same fields required by the project subject.</p>
+      </div>
 
-      <form className="panel form-panel" onSubmit={onSubmit}>
-        <h2>Register</h2>
-
-        <div className="two-col">
-          <label>
-            Email
-            <input name="email" type="email" value={form.email} onChange={onChange} required />
-          </label>
-
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              value={form.password}
-              onChange={onChange}
-              required
-            />
-          </label>
-        </div>
-
-        <div className="two-col">
-          <label>
-            First Name
-            <input name="first_name" value={form.first_name} onChange={onChange} required />
-          </label>
-
-          <label>
-            Last Name
-            <input name="last_name" value={form.last_name} onChange={onChange} required />
-          </label>
-        </div>
-
+      <div className="form-grid">
         <label>
-          Date Of Birth
-          <input
-            name="date_of_birth"
-            type="date"
-            value={form.date_of_birth}
-            onChange={onChange}
-            required
-          />
-        </label>
-
-        <div className="two-col">
-          <label>
-            Avatar URL
-            <input name="avatar_url" value={form.avatar_url} onChange={onChange} />
-          </label>
-
-          <label>
-            Nickname
-            <input name="nickname" value={form.nickname} onChange={onChange} />
-          </label>
-        </div>
-
-        <label>
-          About Me
-          <textarea name="about_me" value={form.about_me} onChange={onChange} rows="4" />
-        </label>
-
-        <label className="checkbox-row">
-          <input
-            name="is_private"
-            type="checkbox"
-            checked={form.is_private}
-            onChange={onChange}
-          />
-          Private profile
-        </label>
-
-        <button type="submit" disabled={loading}>
-          Register
-        </button>
-      </form>
-    </section>
-  );
-}
-
-function LoginPage({ form, loading, onChange, onSubmit, onGoRegister }) {
-  return (
-    <section className="center-wrap">
-      <form className="panel auth-card" onSubmit={onSubmit}>
-        <h2>Login</h2>
-        <p className="muted">
-          This page calls <code>/auth/login</code>, then redirects to <code>/</code> without
-          reloading the page.
-        </p>
-
-        <label>
-          Email or Nickname
-          <input name="login" value={form.login} onChange={onChange} required />
+          Email
+          <input name="email" type="email" value={form.email} onChange={onChange} required />
         </label>
 
         <label>
@@ -513,20 +539,286 @@ function LoginPage({ form, loading, onChange, onSubmit, onGoRegister }) {
           />
         </label>
 
-        <button type="submit" disabled={loading}>
-          Login
-        </button>
+        <label>
+          First Name
+          <input name="first_name" value={form.first_name} onChange={onChange} required />
+        </label>
 
-        <button className="secondary-button" type="button" onClick={onGoRegister}>
-          Need an account?
-        </button>
-      </form>
-    </section>
+        <label>
+          Last Name
+          <input name="last_name" value={form.last_name} onChange={onChange} required />
+        </label>
+
+        <label>
+          Date Of Birth
+          <input
+            name="date_of_birth"
+            type="date"
+            value={form.date_of_birth}
+            onChange={onChange}
+            required
+          />
+        </label>
+
+        <label>
+          Nickname
+          <input name="nickname" value={form.nickname} onChange={onChange} />
+        </label>
+      </div>
+
+      <label>
+        Avatar URL
+        <input name="avatar_url" value={form.avatar_url} onChange={onChange} />
+      </label>
+
+      <label>
+        About Me
+        <textarea name="about_me" value={form.about_me} onChange={onChange} rows="3" />
+      </label>
+
+      <label className="switch-row">
+        <input
+          name="is_private"
+          type="checkbox"
+          checked={form.is_private}
+          onChange={onChange}
+        />
+        <span>Private profile</span>
+      </label>
+
+      <button type="submit" disabled={loading}>
+        Create Account
+      </button>
+      <button className="text-button" type="button" onClick={onGoLogin}>
+        Already have an account? Login
+      </button>
+    </form>
+  );
+}
+
+function LoginPage({ form, loading, onChange, onSubmit, onGoRegister }) {
+  return (
+    <form className="auth-form compact" onSubmit={onSubmit}>
+      <div>
+        <h2>Welcome back</h2>
+        <p>Log in with email or nickname. The backend creates your session cookie.</p>
+      </div>
+
+      <label>
+        Email or Nickname
+        <input name="login" value={form.login} onChange={onChange} required />
+      </label>
+
+      <label>
+        Password
+        <input
+          name="password"
+          type="password"
+          value={form.password}
+          onChange={onChange}
+          required
+        />
+      </label>
+
+      <button type="submit" disabled={loading}>
+        Login
+      </button>
+      <button className="text-button" type="button" onClick={onGoRegister}>
+        Need an account? Register
+      </button>
+    </form>
   );
 }
 
 function HomePage({
   currentUser,
+  status,
+  postForm,
+  feed,
+  followTargetID,
+  inspectUserID,
+  pendingRequests,
+  followers,
+  following,
+  loading,
+  onPostChange,
+  onCreatePost,
+  onDeletePost,
+  onLoadFeed,
+  onFollowTargetChange,
+  onInspectUserChange,
+  onSendFollow,
+  onUnfollow,
+  onLoadRequests,
+  onRequestDecision,
+  onLoadFollowers,
+  onLoadFollowing,
+}) {
+  return (
+    <section className="social-layout">
+      <aside className="left-rail">
+        <ProfileCard user={currentUser} />
+        <div className="side-card">
+          <h3>Quick Stats</h3>
+          <div className="stats-grid">
+            <span>
+              <strong>{followers.length}</strong>
+              Followers loaded
+            </span>
+            <span>
+              <strong>{following.length}</strong>
+              Following loaded
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      <section className="feed-column">
+        <StatusPill status={status} />
+        <PostComposer
+          user={currentUser}
+          form={postForm}
+          loading={loading}
+          onChange={onPostChange}
+          onSubmit={onCreatePost}
+        />
+        <div className="feed-header">
+          <div>
+            <p className="eyebrow">Timeline</p>
+            <h2>Latest posts</h2>
+          </div>
+          <button className="ghost-button" onClick={onLoadFeed} disabled={loading} type="button">
+            Refresh Feed
+          </button>
+        </div>
+        <FeedList posts={feed} currentUser={currentUser} onDeletePost={onDeletePost} loading={loading} />
+      </section>
+
+      <aside className="right-rail">
+        <FollowPanel
+          followTargetID={followTargetID}
+          inspectUserID={inspectUserID}
+          pendingRequests={pendingRequests}
+          followers={followers}
+          following={following}
+          loading={loading}
+          onFollowTargetChange={onFollowTargetChange}
+          onInspectUserChange={onInspectUserChange}
+          onSendFollow={onSendFollow}
+          onUnfollow={onUnfollow}
+          onLoadRequests={onLoadRequests}
+          onRequestDecision={onRequestDecision}
+          onLoadFollowers={onLoadFollowers}
+          onLoadFollowing={onLoadFollowing}
+        />
+      </aside>
+    </section>
+  );
+}
+
+function ProfileCard({ user }) {
+  return (
+    <article className="profile-card">
+      <div className="cover" />
+      <div className="profile-body">
+        <span className="avatar profile-avatar">{initials(user)}</span>
+        <h2>{displayName(user)}</h2>
+        <p>{user.about_me || "No bio yet."}</p>
+        <dl className="profile-meta">
+          <div>
+            <dt>User ID</dt>
+            <dd>{user.id}</dd>
+          </div>
+          <div>
+            <dt>Profile</dt>
+            <dd>{user.is_private ? "Private" : "Public"}</dd>
+          </div>
+          <div>
+            <dt>Email</dt>
+            <dd>{user.email}</dd>
+          </div>
+        </dl>
+      </div>
+    </article>
+  );
+}
+
+function PostComposer({ user, form, loading, onChange, onSubmit }) {
+  return (
+    <form className="composer-card" onSubmit={onSubmit}>
+      <div className="composer-top">
+        <span className="avatar">{initials(user)}</span>
+        <textarea
+          name="content"
+          value={form.content}
+          onChange={onChange}
+          rows="3"
+          placeholder={`What is happening, ${user.first_name}?`}
+        />
+      </div>
+      <div className="composer-tools">
+        <input
+          name="image_url"
+          value={form.image_url}
+          onChange={onChange}
+          placeholder="Optional image URL"
+        />
+        <select name="privacy" value={form.privacy} onChange={onChange}>
+          <option value="public">Public</option>
+          <option value="followers">Followers only</option>
+          <option value="private">Private</option>
+        </select>
+        <button type="submit" disabled={loading}>
+          Post
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function FeedList({ posts, currentUser, onDeletePost, loading }) {
+  if (!posts.length) {
+    return (
+      <article className="empty-feed">
+        <h3>No posts yet</h3>
+        <p>Create a post or follow someone with public/followers posts to test the feed.</p>
+      </article>
+    );
+  }
+
+  return (
+    <div className="feed-list">
+      {posts.map((post) => (
+        <article className="post-card" key={post.id}>
+          <header className="post-header">
+            <span className="avatar small">U{post.user_id}</span>
+            <div>
+              <strong>User #{post.user_id}</strong>
+              <p>{post.created_at} - {post.privacy}</p>
+            </div>
+          </header>
+          <p className="post-content">{post.content}</p>
+          {post.image_url ? <img className="post-image" src={post.image_url} alt="" /> : null}
+          <footer className="post-footer">
+            <span>Post #{post.id}</span>
+            {post.user_id === currentUser.id ? (
+              <button
+                className="text-button danger"
+                type="button"
+                onClick={() => onDeletePost(post.id)}
+                disabled={loading}
+              >
+                Delete
+              </button>
+            ) : null}
+          </footer>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+function FollowPanel({
   followTargetID,
   inspectUserID,
   pendingRequests,
@@ -535,103 +827,48 @@ function HomePage({
   loading,
   onFollowTargetChange,
   onInspectUserChange,
-  onRefreshMe,
-  onLogout,
   onSendFollow,
   onUnfollow,
   onLoadRequests,
   onRequestDecision,
   onLoadFollowers,
   onLoadFollowing,
-  onGoLogin,
-  onGoRegister,
 }) {
-  if (!currentUser) {
-    return (
-      <section className="center-wrap">
-        <article className="panel auth-card">
-          <h2>Welcome</h2>
-          <p className="muted">
-            This is the protected home page. If there is no active session, the SPA sends you
-            back to login.
-          </p>
-          <div className="stack-actions">
-            <button type="button" onClick={onGoLogin}>
-              Go to login
-            </button>
-            <button className="secondary-button" type="button" onClick={onGoRegister}>
-              Go to register
-            </button>
-          </div>
-        </article>
-      </section>
-    );
-  }
-
   return (
-    <section className="content-grid">
-      <article className="panel hero-panel">
-        <p className="eyebrow">Homepage</p>
-        <h2>Welcome back, {currentUser.first_name}.</h2>
-        <p>
-          Your SPA is now doing the normal auth pattern: check session on load, show protected
-          content on success, and keep navigation client-side.
-        </p>
-        <div className="status-actions">
-          <button type="button" onClick={onRefreshMe} disabled={loading}>
-            Refresh /auth/me
-          </button>
-          <button type="button" onClick={onLogout} disabled={loading}>
-            Logout
-          </button>
-        </div>
-      </article>
-
-      <article className="panel">
-        <h2>Current User</h2>
-        <pre>{JSON.stringify(currentUser, null, 2)}</pre>
-      </article>
-
-      <article className="panel">
-        <h2>Follow Tester</h2>
-        <form className="inline-form" onSubmit={onSendFollow}>
-          <label>
-            Target User ID
-            <input
-              type="number"
-              value={followTargetID}
-              onChange={(event) => onFollowTargetChange(event.target.value)}
-              placeholder="example: 2"
-            />
-          </label>
-          <div className="status-actions">
-            <button type="submit" disabled={loading}>
-              Send Follow
-            </button>
-            <button type="button" className="secondary-button" onClick={onUnfollow} disabled={loading}>
+    <div className="tools-stack">
+      <article className="side-card">
+        <h3>Follow someone</h3>
+        <form className="tool-form" onSubmit={onSendFollow}>
+          <input
+            type="number"
+            value={followTargetID}
+            onChange={(event) => onFollowTargetChange(event.target.value)}
+            placeholder="Target user ID"
+          />
+          <div className="button-row">
+            <button type="submit" disabled={loading}>Follow</button>
+            <button className="ghost-button" type="button" onClick={onUnfollow} disabled={loading}>
               Unfollow
             </button>
           </div>
         </form>
       </article>
 
-      <article className="panel">
-        <h2>Pending Requests</h2>
-        <div className="status-actions">
-          <button type="button" onClick={onLoadRequests} disabled={loading}>
-            Load Pending Requests
+      <article className="side-card">
+        <div className="card-title-row">
+          <h3>Requests</h3>
+          <button className="text-button" type="button" onClick={onLoadRequests} disabled={loading}>
+            Load
           </button>
         </div>
         {pendingRequests.length === 0 ? (
-          <p className="muted">No pending requests loaded yet.</p>
+          <p className="muted">No pending requests loaded.</p>
         ) : (
-          <div className="item-list">
+          <div className="request-list">
             {pendingRequests.map((request) => (
-              <div key={request.id} className="request-card">
-                <p>
-                  Request #{request.id} from user {request.requester_id}
-                </p>
-                <div className="status-actions">
+              <div className="mini-request" key={request.id}>
+                <p>User #{request.requester_id} wants to follow you.</p>
+                <div className="button-row">
                   <button
                     type="button"
                     onClick={() => onRequestDecision(request.id, "accept")}
@@ -640,8 +877,8 @@ function HomePage({
                     Accept
                   </button>
                   <button
+                    className="ghost-button"
                     type="button"
-                    className="secondary-button"
                     onClick={() => onRequestDecision(request.id, "reject")}
                     disabled={loading}
                   >
@@ -654,69 +891,43 @@ function HomePage({
         )}
       </article>
 
-      <article className="panel">
-        <h2>Followers And Following</h2>
-        <form className="inline-form" onSubmit={onLoadFollowers}>
-          <label>
-            Inspect User ID
-            <input
-              type="number"
-              value={inspectUserID}
-              onChange={(event) => onInspectUserChange(event.target.value)}
-              placeholder="example: 1"
-            />
-          </label>
-          <div className="status-actions">
-            <button type="submit" disabled={loading}>
-              Load Followers
-            </button>
-            <button type="button" className="secondary-button" onClick={onLoadFollowing} disabled={loading}>
-              Load Following
+      <article className="side-card">
+        <h3>Inspect network</h3>
+        <form className="tool-form" onSubmit={onLoadFollowers}>
+          <input
+            type="number"
+            value={inspectUserID}
+            onChange={(event) => onInspectUserChange(event.target.value)}
+            placeholder="User ID"
+          />
+          <div className="button-row">
+            <button type="submit" disabled={loading}>Followers</button>
+            <button className="ghost-button" type="button" onClick={onLoadFollowing} disabled={loading}>
+              Following
             </button>
           </div>
         </form>
-        <div className="list-grid">
-          <div>
-            <h3>Followers</h3>
-            {followers.length === 0 ? (
-              <p className="muted">No followers loaded.</p>
-            ) : (
-              <ul className="feature-list">
-                {followers.map((user) => (
-                  <li key={`follower-${user.id}`}>
-                    {user.id} - {user.nickname || user.email}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          <div>
-            <h3>Following</h3>
-            {following.length === 0 ? (
-              <p className="muted">No following users loaded.</p>
-            ) : (
-              <ul className="feature-list">
-                {following.map((user) => (
-                  <li key={`following-${user.id}`}>
-                    {user.id} - {user.nickname || user.email}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
+        <MiniUserList title="Followers" users={followers} />
+        <MiniUserList title="Following" users={following} />
       </article>
+    </div>
+  );
+}
 
-      <article className="panel">
-        <h2>What this proves</h2>
-        <ul className="feature-list">
-          <li>Login and register are separate frontend pages.</li>
-          <li>Home is protected by the existing session cookie.</li>
-          <li>The app changes views without full page reloads.</li>
-          <li>Your Go backend stays responsible for auth and sessions.</li>
-          <li>You can now test follow requests from the SPA too.</li>
-        </ul>
-      </article>
-    </section>
+function MiniUserList({ title, users }) {
+  return (
+    <div className="mini-list">
+      <h4>{title}</h4>
+      {users.length === 0 ? (
+        <p className="muted">Nothing loaded.</p>
+      ) : (
+        users.map((user) => (
+          <div className="mini-user" key={`${title}-${user.id}`}>
+            <span className="avatar tiny">{String(user.first_name?.[0] || "U").toUpperCase()}</span>
+            <span>#{user.id} {user.nickname || user.email}</span>
+          </div>
+        ))
+      )}
+    </div>
   );
 }
