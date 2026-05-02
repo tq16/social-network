@@ -1,9 +1,12 @@
 package follow
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"social-network/backend/auth"
 	"social-network/backend/users"
@@ -175,6 +178,28 @@ func (h *Handler) ListFollowing(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"following": users,
+	})
+}
+
+func (h *Handler) ResolveUser(w http.ResponseWriter, r *http.Request) {
+	login := strings.TrimSpace(r.URL.Query().Get("login"))
+	if login == "" {
+		writeJSONError(w, http.StatusBadRequest, "login query is required")
+		return
+	}
+
+	user, err := h.Users.GetByIdentifier(login)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeJSONError(w, http.StatusNotFound, "user not found")
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, "failed to load user")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user": user,
 	})
 }
 

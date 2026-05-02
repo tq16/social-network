@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { useWebSocket } from "./hooks/useWebSocket";
+
 const initialRegisterForm = {
   email: "",
   password: "",
@@ -21,6 +23,12 @@ const initialPostForm = {
   content: "",
   image_url: "",
   privacy: "public",
+};
+
+const initialChatForm = {
+  target_login: "",
+  target_user_id: "",
+  content: "",
 };
 
 function getCurrentPath() {
@@ -51,11 +59,37 @@ export default function App() {
   const [loginForm, setLoginForm] = useState(initialLoginForm);
   const [postForm, setPostForm] = useState(initialPostForm);
   const [feed, setFeed] = useState([]);
-  const [followTargetID, setFollowTargetID] = useState("");
-  const [inspectUserID, setInspectUserID] = useState("");
+  const [followTargetLogin, setFollowTargetLogin] = useState("");
+  const [inspectUserLogin, setInspectUserLogin] = useState("");
   const [pendingRequests, setPendingRequests] = useState([]);
-  const [followers, setFollowers] = useState([]);
-  const [following, setFollowing] = useState([]);
+  const [networkFollowers, setNetworkFollowers] = useState([]);
+  const [networkFollowing, setNetworkFollowing] = useState([]);
+  const [myFollowers, setMyFollowers] = useState([]);
+  const [myFollowing, setMyFollowing] = useState([]);
+  const [chatForm, setChatForm] = useState(initialChatForm);
+  const [chatMessages, setChatMessages] = useState([]);
+
+  const { isConnected: isChatConnected } = useWebSocket({
+    enabled: Boolean(currentUser),
+    onPrivateMessage: (msg) => {
+      const incoming = msg.payload;
+      const activeTargetID = Number(chatForm.target_user_id);
+      if (!incoming || typeof incoming !== "object" || !activeTargetID) {
+        return;
+      }
+      if (![incoming.sender_id, incoming.receiver_id].includes(activeTargetID)) {
+        return;
+      }
+
+      setChatMessages((prev) => {
+        if (prev.some((message) => message.id === incoming.id)) {
+          return prev;
+        }
+        return [...prev, incoming];
+      });
+      setStatus("New private message received.");
+    },
+  });
 
   useEffect(() => {
     const onPopState = () => {
@@ -88,8 +122,15 @@ export default function App() {
   useEffect(() => {
     if (currentUser) {
       void loadFeed();
+      void loadMyNetwork(currentUser.id);
     } else {
       setFeed([]);
+      setMyFollowers([]);
+      setMyFollowing([]);
+      setNetworkFollowers([]);
+      setNetworkFollowing([]);
+      setChatMessages([]);
+      setChatForm(initialChatForm);
     }
   }, [currentUser]);
 
@@ -105,7 +146,15 @@ export default function App() {
     });
 
     const text = await response.text();
-    const data = text ? JSON.parse(text) : null;
+    let data = null;
+
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(`Expected JSON from ${pathname}, but received a non-JSON response.`);
+      }
+    }
 
     if (!response.ok) {
       throw new Error(data?.error || text || `Request failed with status ${response.status}`);
@@ -125,6 +174,25 @@ export default function App() {
     } finally {
       setSessionReady(true);
     }
+  }
+
+  async function resolveUser(login) {
+    const value = login.trim();
+    if (!value) {
+      throw new Error("Enter a username or email first.");
+    }
+
+    const data = await request(`/users/lookup?login=${encodeURIComponent(value)}`);
+    return data.user;
+  }
+
+  async function loadMyNetwork(userID) {
+    const [followersData, followingData] = await Promise.all([
+      request(`/users/${userID}/followers`),
+      request(`/users/${userID}/following`),
+    ]);
+    setMyFollowers(followersData.followers || []);
+    setMyFollowing(followingData.following || []);
   }
 
   function navigate(nextPath, replace = false) {
@@ -195,6 +263,7 @@ export default function App() {
     try {
       const data = await request("/auth/me");
       setCurrentUser(data.user);
+      await loadMyNetwork(data.user.id);
       setStatus("Session is active.");
     } catch (error) {
       setCurrentUser(null);
@@ -256,14 +325,18 @@ export default function App() {
 
   async function handleSendFollow(event) {
     event.preventDefault();
-    if (!followTargetID) {
-      setStatus("Enter a user ID first.");
+    if (!followTargetLogin.trim()) {
+      setStatus("Enter a username or email first.");
       return;
     }
 
     setLoading(true);
     try {
-      const data = await request(`/follow/${followTargetID}`, { method: "POST" });
+      const targetUser = await resolveUser(followTargetLogin);
+      const data = await request(`/follow/${targetUser.id}`, { method: "POST" });
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
       setStatus(data.message || "Follow action completed.");
     } catch (error) {
       setStatus(error.message);
@@ -274,14 +347,18 @@ export default function App() {
 
   async function handleUnfollow(event) {
     event.preventDefault();
-    if (!followTargetID) {
-      setStatus("Enter a user ID first.");
+    if (!followTargetLogin.trim()) {
+      setStatus("Enter a username or email first.");
       return;
     }
 
     setLoading(true);
     try {
-      const data = await request(`/follow/${followTargetID}`, { method: "DELETE" });
+      const targetUser = await resolveUser(followTargetLogin);
+      const data = await request(`/follow/${targetUser.id}`, { method: "DELETE" });
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
       setStatus(data.message || "Unfollowed successfully.");
       await loadFeed();
     } catch (error) {
@@ -312,6 +389,9 @@ export default function App() {
       });
       setStatus(data.message || `Request ${action}ed.`);
       await handleLoadRequestsAfterDecision();
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
       await loadFeed();
     } catch (error) {
       setStatus(error.message);
@@ -322,16 +402,17 @@ export default function App() {
 
   async function handleLoadFollowers(event) {
     event.preventDefault();
-    if (!inspectUserID) {
-      setStatus("Enter a user ID to inspect first.");
+    if (!inspectUserLogin.trim()) {
+      setStatus("Enter a username or email to inspect first.");
       return;
     }
 
     setLoading(true);
     try {
-      const data = await request(`/users/${inspectUserID}/followers`);
-      setFollowers(data.followers || []);
-      setStatus("Loaded followers list.");
+      const lookup = await request(`/users/lookup?login=${encodeURIComponent(inspectUserLogin.trim())}`);
+      const data = await request(`/users/${lookup.user.id}/followers`);
+      setNetworkFollowers(data.followers || []);
+      setStatus(`Loaded followers for ${lookup.user.nickname || lookup.user.email}.`);
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -341,16 +422,17 @@ export default function App() {
 
   async function handleLoadFollowing(event) {
     event.preventDefault();
-    if (!inspectUserID) {
-      setStatus("Enter a user ID to inspect first.");
+    if (!inspectUserLogin.trim()) {
+      setStatus("Enter a username or email to inspect first.");
       return;
     }
 
     setLoading(true);
     try {
-      const data = await request(`/users/${inspectUserID}/following`);
-      setFollowing(data.following || []);
-      setStatus("Loaded following list.");
+      const lookup = await request(`/users/lookup?login=${encodeURIComponent(inspectUserLogin.trim())}`);
+      const data = await request(`/users/${lookup.user.id}/following`);
+      setNetworkFollowing(data.following || []);
+      setStatus(`Loaded following for ${lookup.user.nickname || lookup.user.email}.`);
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -361,6 +443,73 @@ export default function App() {
   async function handleLoadRequestsAfterDecision() {
     const data = await request("/follow-requests");
     setPendingRequests(data.requests || []);
+  }
+
+  async function handleLoadChat(event) {
+    event.preventDefault();
+    if (!chatForm.target_login.trim()) {
+      setStatus("Enter a username or email first.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const targetUser = await resolveUser(chatForm.target_login);
+      const data = await request(`/messages/private/${targetUser.id}`);
+      setChatMessages(data.messages || []);
+      setChatForm((prev) => ({
+        ...prev,
+        target_user_id: String(targetUser.id),
+        target_login: targetUser.nickname || targetUser.email,
+      }));
+      setStatus("Loaded private chat history.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSendChat(event) {
+    event.preventDefault();
+    if (!chatForm.target_login.trim() && !chatForm.target_user_id) {
+      setStatus("Enter a target username or email first.");
+      return;
+    }
+    if (!chatForm.content.trim()) {
+      setStatus("Write a message before sending.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      let targetUserID = chatForm.target_user_id;
+      let targetLabel = chatForm.target_login;
+      if (!targetUserID) {
+        const targetUser = await resolveUser(chatForm.target_login);
+        targetUserID = String(targetUser.id);
+        targetLabel = targetUser.nickname || targetUser.email;
+      }
+
+      const data = await request(`/messages/private/${targetUserID}`, {
+        method: "POST",
+        body: { content: chatForm.content },
+      });
+      if (data.message) {
+        setChatMessages((prev) => [...prev, data.message]);
+      }
+      setChatForm((prev) => ({
+        ...prev,
+        target_user_id: targetUserID,
+        target_login: targetLabel,
+        content: "",
+      }));
+      setStatus("Private message sent.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   function updateRegisterField(event) {
@@ -385,6 +534,33 @@ export default function App() {
       ...prev,
       [name]: value,
     }));
+  }
+
+  function updateChatField(event) {
+    const { name, value } = event.target;
+    setChatForm((prev) => ({
+      ...prev,
+      target_user_id: name === "target_login" ? "" : prev.target_user_id,
+      [name]: value,
+    }));
+  }
+
+  async function openChatWithUser(user) {
+    setLoading(true);
+    try {
+      const data = await request(`/messages/private/${user.id}`);
+      setChatMessages(data.messages || []);
+      setChatForm((prev) => ({
+        ...prev,
+        target_user_id: String(user.id),
+        target_login: user.nickname || user.email,
+      }));
+      setStatus(`Opened chat with ${user.nickname || user.email}.`);
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   if (!sessionReady) {
@@ -481,24 +657,33 @@ export default function App() {
           status={status}
           postForm={postForm}
           feed={feed}
-          followTargetID={followTargetID}
-          inspectUserID={inspectUserID}
+          followTargetLogin={followTargetLogin}
+          inspectUserLogin={inspectUserLogin}
           pendingRequests={pendingRequests}
-          followers={followers}
-          following={following}
+          networkFollowers={networkFollowers}
+          networkFollowing={networkFollowing}
+          myFollowers={myFollowers}
+          myFollowing={myFollowing}
+          chatForm={chatForm}
+          chatMessages={chatMessages}
+          isChatConnected={isChatConnected}
           loading={loading}
           onPostChange={updatePostField}
+          onChatChange={updateChatField}
           onCreatePost={handleCreatePost}
           onDeletePost={handleDeletePost}
           onLoadFeed={loadFeed}
-          onFollowTargetChange={setFollowTargetID}
-          onInspectUserChange={setInspectUserID}
+          onLoadChat={handleLoadChat}
+          onSendChat={handleSendChat}
+          onFollowTargetChange={setFollowTargetLogin}
+          onInspectUserChange={setInspectUserLogin}
           onSendFollow={handleSendFollow}
           onUnfollow={handleUnfollow}
           onLoadRequests={handleLoadRequests}
           onRequestDecision={handleRequestDecision}
           onLoadFollowers={handleLoadFollowers}
           onLoadFollowing={handleLoadFollowing}
+          onOpenChatWithUser={openChatWithUser}
         />
       )}
     </main>
@@ -635,16 +820,24 @@ function HomePage({
   status,
   postForm,
   feed,
-  followTargetID,
-  inspectUserID,
+  followTargetLogin,
+  inspectUserLogin,
   pendingRequests,
-  followers,
-  following,
+  networkFollowers,
+  networkFollowing,
+  myFollowers,
+  myFollowing,
+  chatForm,
+  chatMessages,
+  isChatConnected,
   loading,
   onPostChange,
+  onChatChange,
   onCreatePost,
   onDeletePost,
   onLoadFeed,
+  onLoadChat,
+  onSendChat,
   onFollowTargetChange,
   onInspectUserChange,
   onSendFollow,
@@ -653,6 +846,7 @@ function HomePage({
   onRequestDecision,
   onLoadFollowers,
   onLoadFollowing,
+  onOpenChatWithUser,
 }) {
   return (
     <section className="social-layout">
@@ -662,12 +856,12 @@ function HomePage({
           <h3>Quick Stats</h3>
           <div className="stats-grid">
             <span>
-              <strong>{followers.length}</strong>
-              Followers loaded
+              <strong>{myFollowers.length}</strong>
+              Followers
             </span>
             <span>
-              <strong>{following.length}</strong>
-              Following loaded
+              <strong>{myFollowing.length}</strong>
+              Following
             </span>
           </div>
         </div>
@@ -696,12 +890,19 @@ function HomePage({
 
       <aside className="right-rail">
         <FollowPanel
-          followTargetID={followTargetID}
-          inspectUserID={inspectUserID}
+          followTargetLogin={followTargetLogin}
+          inspectUserLogin={inspectUserLogin}
           pendingRequests={pendingRequests}
-          followers={followers}
-          following={following}
+          networkFollowers={networkFollowers}
+          networkFollowing={networkFollowing}
+          myFollowing={myFollowing}
+          chatForm={chatForm}
+          chatMessages={chatMessages}
+          isChatConnected={isChatConnected}
           loading={loading}
+          onChatChange={onChatChange}
+          onLoadChat={onLoadChat}
+          onSendChat={onSendChat}
           onFollowTargetChange={onFollowTargetChange}
           onInspectUserChange={onInspectUserChange}
           onSendFollow={onSendFollow}
@@ -710,6 +911,7 @@ function HomePage({
           onRequestDecision={onRequestDecision}
           onLoadFollowers={onLoadFollowers}
           onLoadFollowing={onLoadFollowing}
+          onOpenChatWithUser={onOpenChatWithUser}
         />
       </aside>
     </section>
@@ -819,12 +1021,19 @@ function FeedList({ posts, currentUser, onDeletePost, loading }) {
 }
 
 function FollowPanel({
-  followTargetID,
-  inspectUserID,
+  followTargetLogin,
+  inspectUserLogin,
   pendingRequests,
-  followers,
-  following,
+  networkFollowers,
+  networkFollowing,
+  myFollowing,
+  chatForm,
+  chatMessages,
+  isChatConnected,
   loading,
+  onChatChange,
+  onLoadChat,
+  onSendChat,
   onFollowTargetChange,
   onInspectUserChange,
   onSendFollow,
@@ -833,6 +1042,7 @@ function FollowPanel({
   onRequestDecision,
   onLoadFollowers,
   onLoadFollowing,
+  onOpenChatWithUser,
 }) {
   return (
     <div className="tools-stack">
@@ -840,10 +1050,9 @@ function FollowPanel({
         <h3>Follow someone</h3>
         <form className="tool-form" onSubmit={onSendFollow}>
           <input
-            type="number"
-            value={followTargetID}
+            value={followTargetLogin}
             onChange={(event) => onFollowTargetChange(event.target.value)}
-            placeholder="Target user ID"
+            placeholder="Username or email"
           />
           <div className="button-row">
             <button type="submit" disabled={loading}>Follow</button>
@@ -895,10 +1104,9 @@ function FollowPanel({
         <h3>Inspect network</h3>
         <form className="tool-form" onSubmit={onLoadFollowers}>
           <input
-            type="number"
-            value={inspectUserID}
+            value={inspectUserLogin}
             onChange={(event) => onInspectUserChange(event.target.value)}
-            placeholder="User ID"
+            placeholder="Username or email"
           />
           <div className="button-row">
             <button type="submit" disabled={loading}>Followers</button>
@@ -907,14 +1115,68 @@ function FollowPanel({
             </button>
           </div>
         </form>
-        <MiniUserList title="Followers" users={followers} />
-        <MiniUserList title="Following" users={following} />
+        <MiniUserList title="Followers" users={networkFollowers} />
+        <MiniUserList title="Following" users={networkFollowing} />
+      </article>
+
+      <article className="side-card">
+        <div className="card-title-row">
+          <h3>Your following</h3>
+        </div>
+        <MiniUserList title="Following" users={myFollowing} onSelectUser={onOpenChatWithUser} actionLabel="Chat" />
+      </article>
+
+      <article className="side-card">
+        <div className="card-title-row">
+          <h3>Private chat</h3>
+          <span className={isChatConnected ? "chat-badge online" : "chat-badge offline"}>
+            {isChatConnected ? "Live" : "Offline"}
+          </span>
+        </div>
+        <form className="tool-form" onSubmit={onLoadChat}>
+          <input
+            name="target_login"
+            value={chatForm.target_login}
+            onChange={onChatChange}
+            placeholder="Username or email"
+          />
+          <div className="button-row">
+            <button type="submit" disabled={loading}>Open chat</button>
+          </div>
+        </form>
+
+        <div className="chat-thread">
+          {chatMessages.length === 0 ? (
+            <p className="muted">No chat loaded yet. You can only message users you follow.</p>
+          ) : (
+            chatMessages.map((message) => (
+              <div className="chat-message" key={message.id}>
+                <strong>{message.sender_id === Number(chatForm.target_user_id) ? "Them" : "You"}</strong>
+                <p>{message.content}</p>
+                <span>{message.created_at}</span>
+              </div>
+            ))
+          )}
+        </div>
+
+        <form className="tool-form" onSubmit={onSendChat}>
+          <textarea
+            name="content"
+            value={chatForm.content}
+            onChange={onChatChange}
+            rows="3"
+            placeholder="Send a private message"
+          />
+          <div className="button-row">
+            <button type="submit" disabled={loading}>Send</button>
+          </div>
+        </form>
       </article>
     </div>
   );
 }
 
-function MiniUserList({ title, users }) {
+function MiniUserList({ title, users, onSelectUser, actionLabel = "Open" }) {
   return (
     <div className="mini-list">
       <h4>{title}</h4>
@@ -925,6 +1187,11 @@ function MiniUserList({ title, users }) {
           <div className="mini-user" key={`${title}-${user.id}`}>
             <span className="avatar tiny">{String(user.first_name?.[0] || "U").toUpperCase()}</span>
             <span>#{user.id} {user.nickname || user.email}</span>
+            {onSelectUser ? (
+              <button className="text-button" type="button" onClick={() => onSelectUser(user)}>
+                {actionLabel}
+              </button>
+            ) : null}
           </div>
         ))
       )}

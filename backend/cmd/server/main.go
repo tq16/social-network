@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"social-network/backend/auth"
+	"social-network/backend/chat"
 	"social-network/backend/db"
 	"social-network/backend/follow"
 	"social-network/backend/posts"
@@ -39,6 +40,8 @@ func main() {
 	authMiddleware := auth.NewMiddleware(sessionRepo)
 	postRepo := posts.NewRepository(database)
 	postHandler := &posts.Handler{Posts: postRepo}
+	chatRepo := chat.NewRepository(database)
+	chatHandler := chat.NewHandler(chatRepo, followRepo, userRepo, hub)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -65,11 +68,16 @@ func main() {
 		"POST /follow-requests/{id}/reject",
 		authMiddleware.RequireAuth(http.HandlerFunc(followHandler.RejectRequest)),
 	)
+	mux.Handle("GET /users/lookup", http.HandlerFunc(followHandler.ResolveUser))
 	mux.Handle("GET /users/{id}/followers", http.HandlerFunc(followHandler.ListFollowers))
 	mux.Handle("GET /users/{id}/following", http.HandlerFunc(followHandler.ListFollowing))
 
 	// WebSocket
 	mux.Handle("GET /ws", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.WSHandler)))
+
+	// Chat
+	mux.Handle("GET /messages/private/{id}", authMiddleware.RequireAuth(http.HandlerFunc(chatHandler.GetPrivateMessages)))
+	mux.Handle("POST /messages/private/{id}", authMiddleware.RequireAuth(http.HandlerFunc(chatHandler.SendPrivateMessage)))
 
 	// Posts
 	mux.Handle("POST /posts", authMiddleware.RequireAuth(http.HandlerFunc(postHandler.CreatePost)))

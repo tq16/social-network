@@ -76,6 +76,33 @@ func (r *Repository) GetByID(id int64) (User, error) {
 	return user, nil
 }
 
+func (r *Repository) GetByIdentifier(login string) (User, error) {
+	row := r.DB.QueryRow(`
+		SELECT
+			id,
+			email,
+			first_name,
+			last_name,
+			date_of_birth,
+			avatar_url,
+			nickname,
+			about_me,
+			is_private,
+			created_at,
+			updated_at
+		FROM users
+		WHERE email = ? OR nickname = ?
+		LIMIT 1
+	`, login, login)
+
+	user, err := scanUser(row)
+	if err != nil {
+		return User{}, fmt.Errorf("get user by identifier: %w", err)
+	}
+
+	return user, nil
+}
+
 func (r *Repository) GetByLogin(login string) (User, string, error) {
 	row := r.DB.QueryRow(`
 		SELECT
