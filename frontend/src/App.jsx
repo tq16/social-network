@@ -52,6 +52,14 @@ function initials(user) {
 export default function App() {
   const [path, setPath] = useState(getCurrentPath);
   const [currentUser, setCurrentUser] = useState(null);
+  const [myProfile, setMyProfile] = useState(null);
+  const [editProfileForm, setEditProfileForm] = useState({
+    first_name: "",
+    last_name: "",
+    nickname: "",
+    about_me: "",
+    avatar_url: "",
+  });
   const [sessionReady, setSessionReady] = useState(false);
   const [status, setStatus] = useState("Checking current session...");
   const [loading, setLoading] = useState(false);
@@ -59,6 +67,7 @@ export default function App() {
   const [loginForm, setLoginForm] = useState(initialLoginForm);
   const [postForm, setPostForm] = useState(initialPostForm);
   const [feed, setFeed] = useState([]);
+  const [myPosts, setMyPosts] = useState([]);
   const [followTargetLogin, setFollowTargetLogin] = useState("");
   const [inspectUserLogin, setInspectUserLogin] = useState("");
   const [pendingRequests, setPendingRequests] = useState([]);
@@ -114,7 +123,7 @@ export default function App() {
       return;
     }
 
-    if (!currentUser && path === "/") {
+    if (!currentUser && path !== "/login" && path !== "/register") {
       navigate("/login", true);
     }
   }, [currentUser, path, sessionReady]);
@@ -123,8 +132,10 @@ export default function App() {
     if (currentUser) {
       void loadFeed();
       void loadMyNetwork(currentUser.id);
+      void loadMyPosts(currentUser.id);
     } else {
       setFeed([]);
+      setMyPosts([]);
       setMyFollowers([]);
       setMyFollowing([]);
       setNetworkFollowers([]);
@@ -133,6 +144,20 @@ export default function App() {
       setChatForm(initialChatForm);
     }
   }, [currentUser]);
+
+  useEffect(() => {
+    if (!myProfile) {
+      return;
+    }
+
+    setEditProfileForm({
+      first_name: myProfile.first_name || "",
+      last_name: myProfile.last_name || "",
+      nickname: myProfile.nickname || "",
+      about_me: myProfile.about_me || "",
+      avatar_url: myProfile.avatar_url || "",
+    });
+  }, [myProfile]);
 
   async function request(pathname, options = {}) {
     const response = await fetch(pathname, {
@@ -167,12 +192,23 @@ export default function App() {
     try {
       const data = await request("/auth/me");
       setCurrentUser(data.user);
+      await loadMyProfile();
       setStatus("Session restored.");
     } catch {
       setCurrentUser(null);
+      setMyProfile(null);
       setStatus("No active session.");
     } finally {
       setSessionReady(true);
+    }
+  }
+
+  async function loadMyProfile() {
+    try {
+      const data = await request("/profile/me");
+      setMyProfile(data.profile || null);
+    } catch {
+      setMyProfile(null);
     }
   }
 
@@ -248,6 +284,7 @@ export default function App() {
     try {
       const data = await request("/auth/logout", { method: "POST" });
       setCurrentUser(null);
+      setMyProfile(null);
       setStatus(data.message || "Logout successful.");
       navigate("/login", true);
     } catch (error) {
@@ -263,6 +300,7 @@ export default function App() {
     try {
       const data = await request("/auth/me");
       setCurrentUser(data.user);
+      await loadMyProfile();
       await loadMyNetwork(data.user.id);
       setStatus("Session is active.");
     } catch (error) {
@@ -278,6 +316,15 @@ export default function App() {
     try {
       const data = await request("/feed");
       setFeed(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadMyPosts(userID) {
+    try {
+      const data = await request(`/users/${userID}/posts`);
+      setMyPosts(Array.isArray(data) ? data : []);
     } catch (error) {
       setStatus(error.message);
     }
@@ -303,6 +350,9 @@ export default function App() {
       setPostForm(initialPostForm);
       setStatus("Post created.");
       await loadFeed();
+      if (currentUser) {
+        await loadMyPosts(currentUser.id);
+      }
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -316,6 +366,9 @@ export default function App() {
       await request(`/posts/${postID}`, { method: "DELETE" });
       setStatus("Post deleted.");
       await loadFeed();
+      if (currentUser) {
+        await loadMyPosts(currentUser.id);
+      }
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -512,6 +565,53 @@ export default function App() {
     }
   }
 
+  async function handleUpdateProfile(event) {
+    event.preventDefault();
+    setLoading(true);
+
+    try {
+      const data = await request("/profile/me", {
+        method: "PATCH",
+        body: editProfileForm,
+      });
+      setStatus(data.message || "Profile updated.");
+      if (data.profile) {
+        setCurrentUser((prev) => {
+          if (!prev) {
+            return prev;
+          }
+          return {
+            ...prev,
+            first_name: data.profile.first_name ?? prev.first_name,
+            last_name: data.profile.last_name ?? prev.last_name,
+            nickname: data.profile.nickname ?? prev.nickname,
+            about_me: data.profile.about_me ?? prev.about_me,
+            avatar_url: data.profile.avatar_url ?? prev.avatar_url,
+            is_private: data.profile.is_private ?? prev.is_private,
+          };
+        });
+      }
+      await loadMyProfile();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRefreshMyPosts() {
+    if (!currentUser) {
+      return;
+    }
+    setLoading(true);
+    try {
+      await loadMyPosts(currentUser.id);
+      setStatus("Profile posts refreshed.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function updateRegisterField(event) {
     const { name, value, type, checked } = event.target;
     setRegisterForm((prev) => ({
@@ -541,6 +641,14 @@ export default function App() {
     setChatForm((prev) => ({
       ...prev,
       target_user_id: name === "target_login" ? "" : prev.target_user_id,
+      [name]: value,
+    }));
+  }
+
+  function updateEditProfileField(event) {
+    const { name, value } = event.target;
+    setEditProfileForm((prev) => ({
+      ...prev,
       [name]: value,
     }));
   }
@@ -584,8 +692,19 @@ export default function App() {
             <span>Social Network</span>
           </button>
           <nav className="top-nav">
-            <button className="top-nav-item active" type="button" onClick={() => navigate("/")}>
+            <button
+              className={path === "/" ? "top-nav-item active" : "top-nav-item"}
+              type="button"
+              onClick={() => navigate("/")}
+            >
               Home
+            </button>
+            <button
+              className={path === "/profile" ? "top-nav-item active" : "top-nav-item"}
+              type="button"
+              onClick={() => navigate("/profile")}
+            >
+              Profile
             </button>
             <button className="top-nav-item" type="button" onClick={handleRefreshMe}>
               Check Session
@@ -651,6 +770,20 @@ export default function App() {
             )}
           </section>
         </>
+      ) : path === "/profile" ? (
+        <ProfilePage
+          currentUser={currentUser}
+          myProfile={myProfile}
+          myPosts={myPosts}
+          myFollowers={myFollowers}
+          myFollowing={myFollowing}
+          editProfileForm={editProfileForm}
+          loading={loading}
+          onEditProfileField={updateEditProfileField}
+          onUpdateProfile={handleUpdateProfile}
+          onRefreshMyPosts={handleRefreshMyPosts}
+          onDeletePost={handleDeletePost}
+        />
       ) : (
         <HomePage
           currentUser={currentUser}
@@ -687,6 +820,169 @@ export default function App() {
         />
       )}
     </main>
+  );
+}
+
+function ProfilePage({
+  currentUser,
+  myProfile,
+  myPosts,
+  myFollowers,
+  myFollowing,
+  editProfileForm,
+  loading,
+  onEditProfileField,
+  onUpdateProfile,
+  onRefreshMyPosts,
+  onDeletePost,
+}) {
+  const [isEditOpen, setIsEditOpen] = useState(false);
+
+  return (
+    <section className="social-layout">
+      <aside className="left-rail">
+        <ProfileCard user={currentUser} />
+      </aside>
+
+      <section className="feed-column">
+        <article className="side-card">
+          <div className="feed-header">
+            <h2>Profile Details</h2>
+            <button className="ghost-button" type="button" onClick={() => setIsEditOpen(true)}>
+              Edit Profile
+            </button>
+          </div>
+          <dl className="profile-meta">
+            <div>
+              <dt>First Name</dt>
+              <dd>{currentUser.first_name}</dd>
+            </div>
+            <div>
+              <dt>Last Name</dt>
+              <dd>{currentUser.last_name}</dd>
+            </div>
+            <div>
+              <dt>Nickname</dt>
+              <dd>{currentUser.nickname || "N/A"}</dd>
+            </div>
+            <div>
+              <dt>Date Of Birth</dt>
+              <dd>{currentUser.date_of_birth}</dd>
+            </div>
+            <div>
+              <dt>About</dt>
+              <dd>{currentUser.about_me || "No bio yet."}</dd>
+            </div>
+            <div>
+              <dt>Visibility</dt>
+              <dd>{myProfile?.is_private ? "Private" : "Public"}</dd>
+            </div>
+          </dl>
+        </article>
+
+        {isEditOpen ? (
+          <div className="edit-modal-backdrop" onClick={() => setIsEditOpen(false)}>
+            <form
+              className="edit-modal composer-card"
+              onClick={(event) => event.stopPropagation()}
+              onSubmit={async (event) => {
+                await onUpdateProfile(event);
+                setIsEditOpen(false);
+              }}
+            >
+              <div className="feed-header">
+                <h3>Edit Profile</h3>
+                <button className="ghost-button" type="button" onClick={() => setIsEditOpen(false)}>
+                  Close
+                </button>
+              </div>
+              <div className="form-grid">
+                <label>
+                  First Name
+                  <input
+                    name="first_name"
+                    value={editProfileForm.first_name}
+                    onChange={onEditProfileField}
+                    required
+                  />
+                </label>
+                <label>
+                  Last Name
+                  <input
+                    name="last_name"
+                    value={editProfileForm.last_name}
+                    onChange={onEditProfileField}
+                    required
+                  />
+                </label>
+                <label>
+                  Nickname
+                  <input
+                    name="nickname"
+                    value={editProfileForm.nickname}
+                    onChange={onEditProfileField}
+                  />
+                </label>
+                <label>
+                  Avatar URL
+                  <input
+                    name="avatar_url"
+                    value={editProfileForm.avatar_url}
+                    onChange={onEditProfileField}
+                  />
+                </label>
+              </div>
+              <label>
+                About Me
+                <textarea
+                  name="about_me"
+                  value={editProfileForm.about_me}
+                  onChange={onEditProfileField}
+                  rows="3"
+                />
+              </label>
+              <button type="submit" disabled={loading}>
+                Save Profile
+              </button>
+            </form>
+          </div>
+        ) : null}
+
+        <article className="side-card">
+          <div className="feed-header">
+            <div>
+              <p className="eyebrow">Profile</p>
+              <h2>My Posts</h2>
+            </div>
+            <button className="ghost-button" type="button" onClick={onRefreshMyPosts} disabled={loading}>
+              Refresh
+            </button>
+          </div>
+          <FeedList
+            posts={myPosts}
+            currentUser={currentUser}
+            onDeletePost={onDeletePost}
+            loading={loading}
+          />
+        </article>
+      </section>
+
+      <aside className="right-rail">
+        <div className="side-card">
+          <h3>Network</h3>
+          <div className="stats-grid">
+            <span>
+              <strong>{myFollowers.length}</strong>
+              Followers
+            </span>
+            <span>
+              <strong>{myFollowing.length}</strong>
+              Following
+            </span>
+          </div>
+        </div>
+      </aside>
+    </section>
   );
 }
 
@@ -917,6 +1213,7 @@ function HomePage({
     </section>
   );
 }
+
 
 function ProfileCard({ user }) {
   return (

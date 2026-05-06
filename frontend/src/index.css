@@ -426,6 +426,24 @@ textarea {
   align-items: center;
 }
 
+.edit-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(3px);
+  padding: 1rem;
+}
+
+.edit-modal {
+  width: min(720px, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+  border-radius: 24px;
+}
+
 .feed-list {
   display: grid;
   gap: 1rem;
