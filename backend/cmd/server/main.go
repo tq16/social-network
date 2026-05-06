@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"social-network/backend/auth"
+	"social-network/backend/chat"
 	"social-network/backend/db"
+	"social-network/backend/follow"
 	"social-network/backend/posts"
 	"social-network/backend/sessions"
 	"social-network/backend/users"
@@ -30,12 +32,16 @@ func main() {
 
 	userRepo := users.NewRepository(database)
 	sessionRepo := sessions.NewRepository(database)
+	followRepo := follow.NewRepository(database)
 	hub := ws.NewHub()
 	go hub.Run()
 	authHandler := auth.NewHandler(userRepo, sessionRepo, 7*24*time.Hour, hub)
+	followHandler := follow.NewHandler(followRepo, userRepo)
 	authMiddleware := auth.NewMiddleware(sessionRepo)
 	postRepo := posts.NewRepository(database)
 	postHandler := &posts.Handler{Posts: postRepo}
+	chatRepo := chat.NewRepository(database)
+	chatHandler := chat.NewHandler(chatRepo, followRepo, userRepo, hub)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -48,9 +54,30 @@ func main() {
 	mux.HandleFunc("POST /auth/login", authHandler.Login)
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
 	mux.Handle("GET /auth/me", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.Me)))
+	mux.Handle("POST /follow/{id}", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.FollowUser)))
+	mux.Handle("DELETE /follow/{id}", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.UnfollowUser)))
+	mux.Handle(
+		"GET /follow-requests",
+		authMiddleware.RequireAuth(http.HandlerFunc(followHandler.ListPendingRequests)),
+	)
+	mux.Handle(
+		"POST /follow-requests/{id}/accept",
+		authMiddleware.RequireAuth(http.HandlerFunc(followHandler.AcceptRequest)),
+	)
+	mux.Handle(
+		"POST /follow-requests/{id}/reject",
+		authMiddleware.RequireAuth(http.HandlerFunc(followHandler.RejectRequest)),
+	)
+	mux.Handle("GET /users/lookup", http.HandlerFunc(followHandler.ResolveUser))
+	mux.Handle("GET /users/{id}/followers", http.HandlerFunc(followHandler.ListFollowers))
+	mux.Handle("GET /users/{id}/following", http.HandlerFunc(followHandler.ListFollowing))
 
 	// WebSocket
 	mux.Handle("GET /ws", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.WSHandler)))
+
+	// Chat
+	mux.Handle("GET /messages/private/{id}", authMiddleware.RequireAuth(http.HandlerFunc(chatHandler.GetPrivateMessages)))
+	mux.Handle("POST /messages/private/{id}", authMiddleware.RequireAuth(http.HandlerFunc(chatHandler.SendPrivateMessage)))
 
 	// Posts
 	mux.Handle("POST /posts", authMiddleware.RequireAuth(http.HandlerFunc(postHandler.CreatePost)))

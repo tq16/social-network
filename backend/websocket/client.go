@@ -17,7 +17,7 @@ const (
 )
 
 // upgrader promotes a plain HTTP connection to WebSocket.
-// CheckOrigin allows localhost:3000 (React dev) and localhost:8080 (prod).
+// CheckOrigin allows common local dev origins and localhost:8080 (backend/prod).
 // Update the allowed origins list before going to production.
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
@@ -25,6 +25,7 @@ var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		allowed := map[string]bool{
 			"http://localhost:3000": true, // React dev server (npm start)
+			"http://localhost:5173": true, // Vite dev server
 			"http://localhost:8080": true, // backend / production
 		}
 		return allowed[r.Header.Get("Origin")]

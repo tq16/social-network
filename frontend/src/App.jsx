@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { useWebSocket } from "./hooks/useWebSocket";
+
 const initialRegisterForm = {
   email: "",
   password: "",
@@ -17,19 +19,123 @@ const initialLoginForm = {
   password: "",
 };
 
+const initialPostForm = {
+  content: "",
+  image_url: "",
+  privacy: "public",
+};
+
+const initialChatForm = {
+  target_login: "",
+  target_user_id: "",
+  content: "",
+};
+
+function getCurrentPath() {
+  return window.location.pathname || "/";
+}
+
+function displayName(user) {
+  if (!user) {
+    return "Guest";
+  }
+  return user.nickname || `${user.first_name} ${user.last_name}`;
+}
+
+function initials(user) {
+  if (!user) {
+    return "?";
+  }
+  return `${user.first_name?.[0] || ""}${user.last_name?.[0] || ""}`.toUpperCase() || "?";
+}
+
 export default function App() {
-  const [registerForm, setRegisterForm] = useState(initialRegisterForm);
-  const [loginForm, setLoginForm] = useState(initialLoginForm);
+  const [path, setPath] = useState(getCurrentPath);
   const [currentUser, setCurrentUser] = useState(null);
+  const [sessionReady, setSessionReady] = useState(false);
   const [status, setStatus] = useState("Checking current session...");
   const [loading, setLoading] = useState(false);
+  const [registerForm, setRegisterForm] = useState(initialRegisterForm);
+  const [loginForm, setLoginForm] = useState(initialLoginForm);
+  const [postForm, setPostForm] = useState(initialPostForm);
+  const [feed, setFeed] = useState([]);
+  const [followTargetLogin, setFollowTargetLogin] = useState("");
+  const [inspectUserLogin, setInspectUserLogin] = useState("");
+  const [pendingRequests, setPendingRequests] = useState([]);
+  const [networkFollowers, setNetworkFollowers] = useState([]);
+  const [networkFollowing, setNetworkFollowing] = useState([]);
+  const [myFollowers, setMyFollowers] = useState([]);
+  const [myFollowing, setMyFollowing] = useState([]);
+  const [chatForm, setChatForm] = useState(initialChatForm);
+  const [chatMessages, setChatMessages] = useState([]);
+
+  const { isConnected: isChatConnected } = useWebSocket({
+    enabled: Boolean(currentUser),
+    onPrivateMessage: (msg) => {
+      const incoming = msg.payload;
+      const activeTargetID = Number(chatForm.target_user_id);
+      if (!incoming || typeof incoming !== "object" || !activeTargetID) {
+        return;
+      }
+      if (![incoming.sender_id, incoming.receiver_id].includes(activeTargetID)) {
+        return;
+      }
+
+      setChatMessages((prev) => {
+        if (prev.some((message) => message.id === incoming.id)) {
+          return prev;
+        }
+        return [...prev, incoming];
+      });
+      setStatus("New private message received.");
+    },
+  });
 
   useEffect(() => {
-    void loadCurrentUser();
+    const onPopState = () => {
+      setPath(getCurrentPath());
+    };
+
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  async function request(path, options = {}) {
-    const response = await fetch(path, {
+  useEffect(() => {
+    void bootstrapSession();
+  }, []);
+
+  useEffect(() => {
+    if (!sessionReady) {
+      return;
+    }
+
+    if (currentUser && (path === "/login" || path === "/register")) {
+      navigate("/", true);
+      return;
+    }
+
+    if (!currentUser && path === "/") {
+      navigate("/login", true);
+    }
+  }, [currentUser, path, sessionReady]);
+
+  useEffect(() => {
+    if (currentUser) {
+      void loadFeed();
+      void loadMyNetwork(currentUser.id);
+    } else {
+      setFeed([]);
+      setMyFollowers([]);
+      setMyFollowing([]);
+      setNetworkFollowers([]);
+      setNetworkFollowing([]);
+      setChatMessages([]);
+      setChatForm(initialChatForm);
+    }
+  }, [currentUser]);
+
+  async function request(pathname, options = {}) {
+    const response = await fetch(pathname, {
       method: options.method || "GET",
       headers: {
         "Content-Type": "application/json",
@@ -40,24 +146,59 @@ export default function App() {
     });
 
     const text = await response.text();
-    const data = text ? JSON.parse(text) : null;
+    let data = null;
+
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(`Expected JSON from ${pathname}, but received a non-JSON response.`);
+      }
+    }
 
     if (!response.ok) {
-      throw new Error(data?.error || `Request failed with status ${response.status}`);
+      throw new Error(data?.error || text || `Request failed with status ${response.status}`);
     }
 
     return data;
   }
 
-  async function loadCurrentUser() {
+  async function bootstrapSession() {
     try {
       const data = await request("/auth/me");
       setCurrentUser(data.user);
-      setStatus("Session is active.");
+      setStatus("Session restored.");
     } catch {
       setCurrentUser(null);
       setStatus("No active session.");
+    } finally {
+      setSessionReady(true);
     }
+  }
+
+  async function resolveUser(login) {
+    const value = login.trim();
+    if (!value) {
+      throw new Error("Enter a username or email first.");
+    }
+
+    const data = await request(`/users/lookup?login=${encodeURIComponent(value)}`);
+    return data.user;
+  }
+
+  async function loadMyNetwork(userID) {
+    const [followersData, followingData] = await Promise.all([
+      request(`/users/${userID}/followers`),
+      request(`/users/${userID}/following`),
+    ]);
+    setMyFollowers(followersData.followers || []);
+    setMyFollowing(followingData.following || []);
+  }
+
+  function navigate(nextPath, replace = false) {
+    const action = replace ? "replaceState" : "pushState";
+    window.history[action]({}, "", nextPath);
+    setPath(nextPath);
   }
 
   async function handleRegister(event) {
@@ -72,6 +213,7 @@ export default function App() {
 
       setStatus(data.message || "User registered successfully.");
       setRegisterForm(initialRegisterForm);
+      navigate("/login");
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -92,7 +234,7 @@ export default function App() {
       setCurrentUser(data.user || null);
       setStatus(data.message || "Login successful.");
       setLoginForm(initialLoginForm);
-      await loadCurrentUser();
+      navigate("/", true);
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -107,6 +249,7 @@ export default function App() {
       const data = await request("/auth/logout", { method: "POST" });
       setCurrentUser(null);
       setStatus(data.message || "Logout successful.");
+      navigate("/login", true);
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -118,7 +261,252 @@ export default function App() {
     setLoading(true);
 
     try {
-      await loadCurrentUser();
+      const data = await request("/auth/me");
+      setCurrentUser(data.user);
+      await loadMyNetwork(data.user.id);
+      setStatus("Session is active.");
+    } catch (error) {
+      setCurrentUser(null);
+      setStatus(error.message);
+      navigate("/login", true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadFeed() {
+    try {
+      const data = await request("/feed");
+      setFeed(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function handleCreatePost(event) {
+    event.preventDefault();
+    if (!postForm.content.trim()) {
+      setStatus("Post content is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await request("/posts", {
+        method: "POST",
+        body: {
+          content: postForm.content,
+          image_url: postForm.image_url.trim() || undefined,
+          privacy: postForm.privacy,
+        },
+      });
+      setPostForm(initialPostForm);
+      setStatus("Post created.");
+      await loadFeed();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeletePost(postID) {
+    setLoading(true);
+    try {
+      await request(`/posts/${postID}`, { method: "DELETE" });
+      setStatus("Post deleted.");
+      await loadFeed();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSendFollow(event) {
+    event.preventDefault();
+    if (!followTargetLogin.trim()) {
+      setStatus("Enter a username or email first.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const targetUser = await resolveUser(followTargetLogin);
+      const data = await request(`/follow/${targetUser.id}`, { method: "POST" });
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
+      setStatus(data.message || "Follow action completed.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleUnfollow(event) {
+    event.preventDefault();
+    if (!followTargetLogin.trim()) {
+      setStatus("Enter a username or email first.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const targetUser = await resolveUser(followTargetLogin);
+      const data = await request(`/follow/${targetUser.id}`, { method: "DELETE" });
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
+      setStatus(data.message || "Unfollowed successfully.");
+      await loadFeed();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLoadRequests() {
+    setLoading(true);
+    try {
+      const data = await request("/follow-requests");
+      setPendingRequests(data.requests || []);
+      setStatus("Loaded pending follow requests.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRequestDecision(requestID, action) {
+    setLoading(true);
+    try {
+      const data = await request(`/follow-requests/${requestID}/${action}`, {
+        method: "POST",
+      });
+      setStatus(data.message || `Request ${action}ed.`);
+      await handleLoadRequestsAfterDecision();
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
+      await loadFeed();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLoadFollowers(event) {
+    event.preventDefault();
+    if (!inspectUserLogin.trim()) {
+      setStatus("Enter a username or email to inspect first.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const lookup = await request(`/users/lookup?login=${encodeURIComponent(inspectUserLogin.trim())}`);
+      const data = await request(`/users/${lookup.user.id}/followers`);
+      setNetworkFollowers(data.followers || []);
+      setStatus(`Loaded followers for ${lookup.user.nickname || lookup.user.email}.`);
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLoadFollowing(event) {
+    event.preventDefault();
+    if (!inspectUserLogin.trim()) {
+      setStatus("Enter a username or email to inspect first.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const lookup = await request(`/users/lookup?login=${encodeURIComponent(inspectUserLogin.trim())}`);
+      const data = await request(`/users/${lookup.user.id}/following`);
+      setNetworkFollowing(data.following || []);
+      setStatus(`Loaded following for ${lookup.user.nickname || lookup.user.email}.`);
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLoadRequestsAfterDecision() {
+    const data = await request("/follow-requests");
+    setPendingRequests(data.requests || []);
+  }
+
+  async function handleLoadChat(event) {
+    event.preventDefault();
+    if (!chatForm.target_login.trim()) {
+      setStatus("Enter a username or email first.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const targetUser = await resolveUser(chatForm.target_login);
+      const data = await request(`/messages/private/${targetUser.id}`);
+      setChatMessages(data.messages || []);
+      setChatForm((prev) => ({
+        ...prev,
+        target_user_id: String(targetUser.id),
+        target_login: targetUser.nickname || targetUser.email,
+      }));
+      setStatus("Loaded private chat history.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSendChat(event) {
+    event.preventDefault();
+    if (!chatForm.target_login.trim() && !chatForm.target_user_id) {
+      setStatus("Enter a target username or email first.");
+      return;
+    }
+    if (!chatForm.content.trim()) {
+      setStatus("Write a message before sending.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      let targetUserID = chatForm.target_user_id;
+      let targetLabel = chatForm.target_login;
+      if (!targetUserID) {
+        const targetUser = await resolveUser(chatForm.target_login);
+        targetUserID = String(targetUser.id);
+        targetLabel = targetUser.nickname || targetUser.email;
+      }
+
+      const data = await request(`/messages/private/${targetUserID}`, {
+        method: "POST",
+        body: { content: chatForm.content },
+      });
+      if (data.message) {
+        setChatMessages((prev) => [...prev, data.message]);
+      }
+      setChatForm((prev) => ({
+        ...prev,
+        target_user_id: targetUserID,
+        target_login: targetLabel,
+        content: "",
+      }));
+      setStatus("Private message sent.");
+    } catch (error) {
+      setStatus(error.message);
     } finally {
       setLoading(false);
     }
@@ -140,178 +528,673 @@ export default function App() {
     }));
   }
 
-  return (
-    <main className="page">
-      <section className="hero">
-        <p className="eyebrow">Backend Auth Tester</p>
-        <h1>Register, log in, check session, and log out.</h1>
-        <p className="subtitle">
-          This page is only for testing your Go auth routes quickly while you build the
-          social network backend.
-        </p>
-      </section>
+  function updatePostField(event) {
+    const { name, value } = event.target;
+    setPostForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
 
-      <section className="status-card">
-        <div>
-          <h2>Session Status</h2>
+  function updateChatField(event) {
+    const { name, value } = event.target;
+    setChatForm((prev) => ({
+      ...prev,
+      target_user_id: name === "target_login" ? "" : prev.target_user_id,
+      [name]: value,
+    }));
+  }
+
+  async function openChatWithUser(user) {
+    setLoading(true);
+    try {
+      const data = await request(`/messages/private/${user.id}`);
+      setChatMessages(data.messages || []);
+      setChatForm((prev) => ({
+        ...prev,
+        target_user_id: String(user.id),
+        target_login: user.nickname || user.email,
+      }));
+      setStatus(`Opened chat with ${user.nickname || user.email}.`);
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (!sessionReady) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-card loading-card">
+          <p className="eyebrow">Social Network</p>
+          <h1>Loading your session</h1>
           <p>{status}</p>
-        </div>
-        <div className="status-actions">
-          <button onClick={handleRefreshMe} disabled={loading}>
-            Refresh /auth/me
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className={currentUser ? "app-shell" : "auth-shell"}>
+      {currentUser ? (
+        <header className="app-header">
+          <button className="brand" type="button" onClick={() => navigate("/")}>
+            <span className="brand-mark">SN</span>
+            <span>Social Network</span>
           </button>
-          <button onClick={handleLogout} disabled={loading}>
-            Logout
+          <nav className="top-nav">
+            <button className="top-nav-item active" type="button" onClick={() => navigate("/")}>
+              Home
+            </button>
+            <button className="top-nav-item" type="button" onClick={handleRefreshMe}>
+              Check Session
+            </button>
+          </nav>
+          <div className="header-profile">
+            <span className="avatar small">{initials(currentUser)}</span>
+            <span>{displayName(currentUser)}</span>
+            <button className="ghost-button" onClick={handleLogout} disabled={loading} type="button">
+              Logout
+            </button>
+          </div>
+        </header>
+      ) : null}
+
+      {!currentUser ? (
+        <>
+          <section className="auth-hero">
+            <p className="eyebrow">Student Social Network</p>
+            <h1>Test auth like a real app.</h1>
+            <p>
+              Register, log in, and keep your session with cookies while the Go backend handles
+              the important work.
+            </p>
+          </section>
+
+          <section className="auth-panel">
+            <div className="auth-tabs">
+              <button
+                className={path === "/login" ? "auth-tab active" : "auth-tab"}
+                type="button"
+                onClick={() => navigate("/login")}
+              >
+                Login
+              </button>
+              <button
+                className={path === "/register" ? "auth-tab active" : "auth-tab"}
+                type="button"
+                onClick={() => navigate("/register")}
+              >
+                Register
+              </button>
+            </div>
+
+            <StatusPill status={status} />
+
+            {path === "/register" ? (
+              <RegisterPage
+                form={registerForm}
+                loading={loading}
+                onChange={updateRegisterField}
+                onSubmit={handleRegister}
+                onGoLogin={() => navigate("/login")}
+              />
+            ) : (
+              <LoginPage
+                form={loginForm}
+                loading={loading}
+                onChange={updateLoginField}
+                onSubmit={handleLogin}
+                onGoRegister={() => navigate("/register")}
+              />
+            )}
+          </section>
+        </>
+      ) : (
+        <HomePage
+          currentUser={currentUser}
+          status={status}
+          postForm={postForm}
+          feed={feed}
+          followTargetLogin={followTargetLogin}
+          inspectUserLogin={inspectUserLogin}
+          pendingRequests={pendingRequests}
+          networkFollowers={networkFollowers}
+          networkFollowing={networkFollowing}
+          myFollowers={myFollowers}
+          myFollowing={myFollowing}
+          chatForm={chatForm}
+          chatMessages={chatMessages}
+          isChatConnected={isChatConnected}
+          loading={loading}
+          onPostChange={updatePostField}
+          onChatChange={updateChatField}
+          onCreatePost={handleCreatePost}
+          onDeletePost={handleDeletePost}
+          onLoadFeed={loadFeed}
+          onLoadChat={handleLoadChat}
+          onSendChat={handleSendChat}
+          onFollowTargetChange={setFollowTargetLogin}
+          onInspectUserChange={setInspectUserLogin}
+          onSendFollow={handleSendFollow}
+          onUnfollow={handleUnfollow}
+          onLoadRequests={handleLoadRequests}
+          onRequestDecision={handleRequestDecision}
+          onLoadFollowers={handleLoadFollowers}
+          onLoadFollowing={handleLoadFollowing}
+          onOpenChatWithUser={openChatWithUser}
+        />
+      )}
+    </main>
+  );
+}
+
+function StatusPill({ status }) {
+  return (
+    <div className="status-pill">
+      <span className="status-dot" />
+      <span>{status}</span>
+    </div>
+  );
+}
+
+function RegisterPage({ form, loading, onChange, onSubmit, onGoLogin }) {
+  return (
+    <form className="auth-form" onSubmit={onSubmit}>
+      <div>
+        <h2>Create account</h2>
+        <p>Use the same fields required by the project subject.</p>
+      </div>
+
+      <div className="form-grid">
+        <label>
+          Email
+          <input name="email" type="email" value={form.email} onChange={onChange} required />
+        </label>
+
+        <label>
+          Password
+          <input
+            name="password"
+            type="password"
+            value={form.password}
+            onChange={onChange}
+            required
+          />
+        </label>
+
+        <label>
+          First Name
+          <input name="first_name" value={form.first_name} onChange={onChange} required />
+        </label>
+
+        <label>
+          Last Name
+          <input name="last_name" value={form.last_name} onChange={onChange} required />
+        </label>
+
+        <label>
+          Date Of Birth
+          <input
+            name="date_of_birth"
+            type="date"
+            value={form.date_of_birth}
+            onChange={onChange}
+            required
+          />
+        </label>
+
+        <label>
+          Nickname
+          <input name="nickname" value={form.nickname} onChange={onChange} />
+        </label>
+      </div>
+
+      <label>
+        Avatar URL
+        <input name="avatar_url" value={form.avatar_url} onChange={onChange} />
+      </label>
+
+      <label>
+        About Me
+        <textarea name="about_me" value={form.about_me} onChange={onChange} rows="3" />
+      </label>
+
+      <label className="switch-row">
+        <input
+          name="is_private"
+          type="checkbox"
+          checked={form.is_private}
+          onChange={onChange}
+        />
+        <span>Private profile</span>
+      </label>
+
+      <button type="submit" disabled={loading}>
+        Create Account
+      </button>
+      <button className="text-button" type="button" onClick={onGoLogin}>
+        Already have an account? Login
+      </button>
+    </form>
+  );
+}
+
+function LoginPage({ form, loading, onChange, onSubmit, onGoRegister }) {
+  return (
+    <form className="auth-form compact" onSubmit={onSubmit}>
+      <div>
+        <h2>Welcome back</h2>
+        <p>Log in with email or nickname. The backend creates your session cookie.</p>
+      </div>
+
+      <label>
+        Email or Nickname
+        <input name="login" value={form.login} onChange={onChange} required />
+      </label>
+
+      <label>
+        Password
+        <input
+          name="password"
+          type="password"
+          value={form.password}
+          onChange={onChange}
+          required
+        />
+      </label>
+
+      <button type="submit" disabled={loading}>
+        Login
+      </button>
+      <button className="text-button" type="button" onClick={onGoRegister}>
+        Need an account? Register
+      </button>
+    </form>
+  );
+}
+
+function HomePage({
+  currentUser,
+  status,
+  postForm,
+  feed,
+  followTargetLogin,
+  inspectUserLogin,
+  pendingRequests,
+  networkFollowers,
+  networkFollowing,
+  myFollowers,
+  myFollowing,
+  chatForm,
+  chatMessages,
+  isChatConnected,
+  loading,
+  onPostChange,
+  onChatChange,
+  onCreatePost,
+  onDeletePost,
+  onLoadFeed,
+  onLoadChat,
+  onSendChat,
+  onFollowTargetChange,
+  onInspectUserChange,
+  onSendFollow,
+  onUnfollow,
+  onLoadRequests,
+  onRequestDecision,
+  onLoadFollowers,
+  onLoadFollowing,
+  onOpenChatWithUser,
+}) {
+  return (
+    <section className="social-layout">
+      <aside className="left-rail">
+        <ProfileCard user={currentUser} />
+        <div className="side-card">
+          <h3>Quick Stats</h3>
+          <div className="stats-grid">
+            <span>
+              <strong>{myFollowers.length}</strong>
+              Followers
+            </span>
+            <span>
+              <strong>{myFollowing.length}</strong>
+              Following
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      <section className="feed-column">
+        <StatusPill status={status} />
+        <PostComposer
+          user={currentUser}
+          form={postForm}
+          loading={loading}
+          onChange={onPostChange}
+          onSubmit={onCreatePost}
+        />
+        <div className="feed-header">
+          <div>
+            <p className="eyebrow">Timeline</p>
+            <h2>Latest posts</h2>
+          </div>
+          <button className="ghost-button" onClick={onLoadFeed} disabled={loading} type="button">
+            Refresh Feed
           </button>
         </div>
+        <FeedList posts={feed} currentUser={currentUser} onDeletePost={onDeletePost} loading={loading} />
       </section>
 
-      <section className="current-user-card">
-        <h2>Current User</h2>
-        {currentUser ? (
-          <pre>{JSON.stringify(currentUser, null, 2)}</pre>
-        ) : (
-          <p>No logged-in user yet.</p>
-        )}
-      </section>
+      <aside className="right-rail">
+        <FollowPanel
+          followTargetLogin={followTargetLogin}
+          inspectUserLogin={inspectUserLogin}
+          pendingRequests={pendingRequests}
+          networkFollowers={networkFollowers}
+          networkFollowing={networkFollowing}
+          myFollowing={myFollowing}
+          chatForm={chatForm}
+          chatMessages={chatMessages}
+          isChatConnected={isChatConnected}
+          loading={loading}
+          onChatChange={onChatChange}
+          onLoadChat={onLoadChat}
+          onSendChat={onSendChat}
+          onFollowTargetChange={onFollowTargetChange}
+          onInspectUserChange={onInspectUserChange}
+          onSendFollow={onSendFollow}
+          onUnfollow={onUnfollow}
+          onLoadRequests={onLoadRequests}
+          onRequestDecision={onRequestDecision}
+          onLoadFollowers={onLoadFollowers}
+          onLoadFollowing={onLoadFollowing}
+          onOpenChatWithUser={onOpenChatWithUser}
+        />
+      </aside>
+    </section>
+  );
+}
 
-      <section className="forms-grid">
-        <form className="panel" onSubmit={handleRegister}>
-          <h2>Register</h2>
+function ProfileCard({ user }) {
+  return (
+    <article className="profile-card">
+      <div className="cover" />
+      <div className="profile-body">
+        <span className="avatar profile-avatar">{initials(user)}</span>
+        <h2>{displayName(user)}</h2>
+        <p>{user.about_me || "No bio yet."}</p>
+        <dl className="profile-meta">
+          <div>
+            <dt>User ID</dt>
+            <dd>{user.id}</dd>
+          </div>
+          <div>
+            <dt>Profile</dt>
+            <dd>{user.is_private ? "Private" : "Public"}</dd>
+          </div>
+          <div>
+            <dt>Email</dt>
+            <dd>{user.email}</dd>
+          </div>
+        </dl>
+      </div>
+    </article>
+  );
+}
 
-          <label>
-            Email
-            <input
-              name="email"
-              type="email"
-              value={registerForm.email}
-              onChange={updateRegisterField}
-              required
-            />
-          </label>
+function PostComposer({ user, form, loading, onChange, onSubmit }) {
+  return (
+    <form className="composer-card" onSubmit={onSubmit}>
+      <div className="composer-top">
+        <span className="avatar">{initials(user)}</span>
+        <textarea
+          name="content"
+          value={form.content}
+          onChange={onChange}
+          rows="3"
+          placeholder={`What is happening, ${user.first_name}?`}
+        />
+      </div>
+      <div className="composer-tools">
+        <input
+          name="image_url"
+          value={form.image_url}
+          onChange={onChange}
+          placeholder="Optional image URL"
+        />
+        <select name="privacy" value={form.privacy} onChange={onChange}>
+          <option value="public">Public</option>
+          <option value="followers">Followers only</option>
+          <option value="private">Private</option>
+        </select>
+        <button type="submit" disabled={loading}>
+          Post
+        </button>
+      </div>
+    </form>
+  );
+}
 
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              value={registerForm.password}
-              onChange={updateRegisterField}
-              required
-            />
-          </label>
+function FeedList({ posts, currentUser, onDeletePost, loading }) {
+  if (!posts.length) {
+    return (
+      <article className="empty-feed">
+        <h3>No posts yet</h3>
+        <p>Create a post or follow someone with public/followers posts to test the feed.</p>
+      </article>
+    );
+  }
 
-          <label>
-            First Name
-            <input
-              name="first_name"
-              value={registerForm.first_name}
-              onChange={updateRegisterField}
-              required
-            />
-          </label>
+  return (
+    <div className="feed-list">
+      {posts.map((post) => (
+        <article className="post-card" key={post.id}>
+          <header className="post-header">
+            <span className="avatar small">U{post.user_id}</span>
+            <div>
+              <strong>User #{post.user_id}</strong>
+              <p>{post.created_at} - {post.privacy}</p>
+            </div>
+          </header>
+          <p className="post-content">{post.content}</p>
+          {post.image_url ? <img className="post-image" src={post.image_url} alt="" /> : null}
+          <footer className="post-footer">
+            <span>Post #{post.id}</span>
+            {post.user_id === currentUser.id ? (
+              <button
+                className="text-button danger"
+                type="button"
+                onClick={() => onDeletePost(post.id)}
+                disabled={loading}
+              >
+                Delete
+              </button>
+            ) : null}
+          </footer>
+        </article>
+      ))}
+    </div>
+  );
+}
 
-          <label>
-            Last Name
-            <input
-              name="last_name"
-              value={registerForm.last_name}
-              onChange={updateRegisterField}
-              required
-            />
-          </label>
-
-          <label>
-            Date Of Birth
-            <input
-              name="date_of_birth"
-              type="date"
-              value={registerForm.date_of_birth}
-              onChange={updateRegisterField}
-              required
-            />
-          </label>
-
-          <label>
-            Avatar URL
-            <input
-              name="avatar_url"
-              value={registerForm.avatar_url}
-              onChange={updateRegisterField}
-            />
-          </label>
-
-          <label>
-            Nickname
-            <input
-              name="nickname"
-              value={registerForm.nickname}
-              onChange={updateRegisterField}
-            />
-          </label>
-
-          <label>
-            About Me
-            <textarea
-              name="about_me"
-              value={registerForm.about_me}
-              onChange={updateRegisterField}
-              rows="4"
-            />
-          </label>
-
-          <label className="checkbox-row">
-            <input
-              name="is_private"
-              type="checkbox"
-              checked={registerForm.is_private}
-              onChange={updateRegisterField}
-            />
-            Private profile
-          </label>
-
-          <button type="submit" disabled={loading}>
-            Register
-          </button>
-        </form>
-
-        <form className="panel" onSubmit={handleLogin}>
-          <h2>Login</h2>
-
-          <label>
-            Email or Nickname
-            <input
-              name="login"
-              value={loginForm.login}
-              onChange={updateLoginField}
-              required
-            />
-          </label>
-
-          <label>
-            Password
-            <input
-              name="password"
-              type="password"
-              value={loginForm.password}
-              onChange={updateLoginField}
-              required
-            />
-          </label>
-
-          <button type="submit" disabled={loading}>
-            Login
-          </button>
-
-          <div className="help-box">
-            <strong>Quick flow</strong>
-            <p>1. Register a user.</p>
-            <p>2. Log in with email or nickname.</p>
-            <p>3. Click refresh to test the session cookie.</p>
-            <p>4. Logout and confirm `/auth/me` stops working.</p>
+function FollowPanel({
+  followTargetLogin,
+  inspectUserLogin,
+  pendingRequests,
+  networkFollowers,
+  networkFollowing,
+  myFollowing,
+  chatForm,
+  chatMessages,
+  isChatConnected,
+  loading,
+  onChatChange,
+  onLoadChat,
+  onSendChat,
+  onFollowTargetChange,
+  onInspectUserChange,
+  onSendFollow,
+  onUnfollow,
+  onLoadRequests,
+  onRequestDecision,
+  onLoadFollowers,
+  onLoadFollowing,
+  onOpenChatWithUser,
+}) {
+  return (
+    <div className="tools-stack">
+      <article className="side-card">
+        <h3>Follow someone</h3>
+        <form className="tool-form" onSubmit={onSendFollow}>
+          <input
+            value={followTargetLogin}
+            onChange={(event) => onFollowTargetChange(event.target.value)}
+            placeholder="Username or email"
+          />
+          <div className="button-row">
+            <button type="submit" disabled={loading}>Follow</button>
+            <button className="ghost-button" type="button" onClick={onUnfollow} disabled={loading}>
+              Unfollow
+            </button>
           </div>
         </form>
-      </section>
-    </main>
+      </article>
+
+      <article className="side-card">
+        <div className="card-title-row">
+          <h3>Requests</h3>
+          <button className="text-button" type="button" onClick={onLoadRequests} disabled={loading}>
+            Load
+          </button>
+        </div>
+        {pendingRequests.length === 0 ? (
+          <p className="muted">No pending requests loaded.</p>
+        ) : (
+          <div className="request-list">
+            {pendingRequests.map((request) => (
+              <div className="mini-request" key={request.id}>
+                <p>User #{request.requester_id} wants to follow you.</p>
+                <div className="button-row">
+                  <button
+                    type="button"
+                    onClick={() => onRequestDecision(request.id, "accept")}
+                    disabled={loading}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    className="ghost-button"
+                    type="button"
+                    onClick={() => onRequestDecision(request.id, "reject")}
+                    disabled={loading}
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </article>
+
+      <article className="side-card">
+        <h3>Inspect network</h3>
+        <form className="tool-form" onSubmit={onLoadFollowers}>
+          <input
+            value={inspectUserLogin}
+            onChange={(event) => onInspectUserChange(event.target.value)}
+            placeholder="Username or email"
+          />
+          <div className="button-row">
+            <button type="submit" disabled={loading}>Followers</button>
+            <button className="ghost-button" type="button" onClick={onLoadFollowing} disabled={loading}>
+              Following
+            </button>
+          </div>
+        </form>
+        <MiniUserList title="Followers" users={networkFollowers} />
+        <MiniUserList title="Following" users={networkFollowing} />
+      </article>
+
+      <article className="side-card">
+        <div className="card-title-row">
+          <h3>Your following</h3>
+        </div>
+        <MiniUserList title="Following" users={myFollowing} onSelectUser={onOpenChatWithUser} actionLabel="Chat" />
+      </article>
+
+      <article className="side-card">
+        <div className="card-title-row">
+          <h3>Private chat</h3>
+          <span className={isChatConnected ? "chat-badge online" : "chat-badge offline"}>
+            {isChatConnected ? "Live" : "Offline"}
+          </span>
+        </div>
+        <form className="tool-form" onSubmit={onLoadChat}>
+          <input
+            name="target_login"
+            value={chatForm.target_login}
+            onChange={onChatChange}
+            placeholder="Username or email"
+          />
+          <div className="button-row">
+            <button type="submit" disabled={loading}>Open chat</button>
+          </div>
+        </form>
+
+        <div className="chat-thread">
+          {chatMessages.length === 0 ? (
+            <p className="muted">No chat loaded yet. You can only message users you follow.</p>
+          ) : (
+            chatMessages.map((message) => (
+              <div className="chat-message" key={message.id}>
+                <strong>{message.sender_id === Number(chatForm.target_user_id) ? "Them" : "You"}</strong>
+                <p>{message.content}</p>
+                <span>{message.created_at}</span>
+              </div>
+            ))
+          )}
+        </div>
+
+        <form className="tool-form" onSubmit={onSendChat}>
+          <textarea
+            name="content"
+            value={chatForm.content}
+            onChange={onChatChange}
+            rows="3"
+            placeholder="Send a private message"
+          />
+          <div className="button-row">
+            <button type="submit" disabled={loading}>Send</button>
+          </div>
+        </form>
+      </article>
+    </div>
+  );
+}
+
+function MiniUserList({ title, users, onSelectUser, actionLabel = "Open" }) {
+  return (
+    <div className="mini-list">
+      <h4>{title}</h4>
+      {users.length === 0 ? (
+        <p className="muted">Nothing loaded.</p>
+      ) : (
+        users.map((user) => (
+          <div className="mini-user" key={`${title}-${user.id}`}>
+            <span className="avatar tiny">{String(user.first_name?.[0] || "U").toUpperCase()}</span>
+            <span>#{user.id} {user.nickname || user.email}</span>
+            {onSelectUser ? (
+              <button className="text-button" type="button" onClick={() => onSelectUser(user)}>
+                {actionLabel}
+              </button>
+            ) : null}
+          </div>
+        ))
+      )}
+    </div>
   );
 }
