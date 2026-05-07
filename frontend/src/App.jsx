@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useWebSocket } from "./hooks/useWebSocket";
 
@@ -49,6 +49,13 @@ function initials(user) {
   return `${user.first_name?.[0] || ""}${user.last_name?.[0] || ""}`.toUpperCase() || "?";
 }
 
+function userLabel(user) {
+  if (!user) {
+    return "";
+  }
+  return user.nickname || `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email;
+}
+
 export default function App() {
   const [path, setPath] = useState(getCurrentPath);
   const [currentUser, setCurrentUser] = useState(null);
@@ -68,16 +75,24 @@ export default function App() {
   const [myFollowing, setMyFollowing] = useState([]);
   const [chatForm, setChatForm] = useState(initialChatForm);
   const [chatMessages, setChatMessages] = useState([]);
+  const [chatNotification, setChatNotification] = useState(null);
+  const notificationTimerRef = useRef(null);
 
   const { isConnected: isChatConnected } = useWebSocket({
     enabled: Boolean(currentUser),
     onPrivateMessage: (msg) => {
       const incoming = msg.payload;
-      const activeTargetID = Number(chatForm.target_user_id);
-      if (!incoming || typeof incoming !== "object" || !activeTargetID) {
+      if (!incoming || typeof incoming !== "object") {
         return;
       }
-      if (![incoming.sender_id, incoming.receiver_id].includes(activeTargetID)) {
+
+      const activeTargetID = Number(chatForm.target_user_id);
+      const isOpenConversation =
+        activeTargetID && [incoming.sender_id, incoming.receiver_id].includes(activeTargetID);
+
+      showChatNotification(incoming);
+
+      if (!isOpenConversation) {
         return;
       }
 
@@ -90,6 +105,12 @@ export default function App() {
       setStatus("New private message received.");
     },
   });
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(notificationTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const onPopState = () => {
@@ -124,6 +145,8 @@ export default function App() {
       void loadFeed();
       void loadMyNetwork(currentUser.id);
     } else {
+      clearTimeout(notificationTimerRef.current);
+      setChatNotification(null);
       setFeed([]);
       setMyFollowers([]);
       setMyFollowing([]);
@@ -199,6 +222,37 @@ export default function App() {
     const action = replace ? "replaceState" : "pushState";
     window.history[action]({}, "", nextPath);
     setPath(nextPath);
+  }
+
+  function senderNameForNotification(message) {
+    const knownUsers = [...myFollowers, ...myFollowing, ...networkFollowers, ...networkFollowing];
+    const sender = knownUsers.find((user) => Number(user.id) === Number(message.sender_id));
+    if (sender) {
+      return userLabel(sender);
+    }
+    if (Number(chatForm.target_user_id) === Number(message.sender_id) && chatForm.target_login) {
+      return chatForm.target_login;
+    }
+    return `User #${message.sender_id}`;
+  }
+
+  function showChatNotification(message) {
+    clearTimeout(notificationTimerRef.current);
+    setChatNotification({
+      id: `${message.id}-${Date.now()}`,
+      sender: senderNameForNotification(message),
+      content: message.content,
+      senderID: message.sender_id,
+    });
+
+    notificationTimerRef.current = setTimeout(() => {
+      setChatNotification(null);
+    }, 4000);
+  }
+
+  function dismissChatNotification() {
+    clearTimeout(notificationTimerRef.current);
+    setChatNotification(null);
   }
 
   async function handleRegister(event) {
@@ -577,6 +631,10 @@ export default function App() {
 
   return (
     <main className={currentUser ? "app-shell" : "auth-shell"}>
+      {chatNotification ? (
+        <ChatNotification notification={chatNotification} onDismiss={dismissChatNotification} />
+      ) : null}
+
       {currentUser ? (
         <header className="app-header">
           <button className="brand" type="button" onClick={() => navigate("/")}>
@@ -696,6 +754,18 @@ function StatusPill({ status }) {
       <span className="status-dot" />
       <span>{status}</span>
     </div>
+  );
+}
+
+function ChatNotification({ notification, onDismiss }) {
+  return (
+    <button className="chat-notification" type="button" onClick={onDismiss}>
+      <span className="chat-notification-avatar">{notification.sender?.[0]?.toUpperCase() || "M"}</span>
+      <span className="chat-notification-body">
+        <strong>{notification.sender}</strong>
+        <span>{notification.content}</span>
+      </span>
+    </button>
   );
 }
 

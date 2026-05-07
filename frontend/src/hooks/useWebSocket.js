@@ -17,7 +17,10 @@ export const NOTIF_TYPES = {
   GROUP_EVENT:       "group_event",
 };
 
-const WS_URL = "ws://localhost:8080/ws";
+function websocketURL() {
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${protocol}//${window.location.host}/ws`;
+}
 
 const RECONNECT_DELAY_MS = 3000; // wait 3s before reconnecting on drop
 const MAX_RECONNECT_TRIES = 5;   // give up after 5 failed attempts
@@ -47,6 +50,7 @@ export function useWebSocket({
   const reconnectCount   = useRef(0);      // how many times we've tried to reconnect
   const reconnectTimer   = useRef(null);   // setTimeout handle for reconnect
   const handlersRef      = useRef({});     // latest handlers (avoids stale closures)
+  const connectRef       = useRef(null);   // latest connect callback for reconnect timers
 
   const [isConnected, setIsConnected] = useState(false);
   const [onlineUsers, setOnlineUsers] = useState(new Set()); // Set of int64 userIDs
@@ -60,69 +64,6 @@ export function useWebSocket({
       onStatusUpdate,
     };
   }, [onPrivateMessage, onGroupMessage, onNotification, onStatusUpdate]);
-
-  // ── Connect ────────────────────────────────────────────────────────────────
-  const connect = useCallback(() => {
-    // Don't open a second connection if one is already open or connecting.
-    if (
-      wsRef.current &&
-      (wsRef.current.readyState === WebSocket.OPEN ||
-       wsRef.current.readyState === WebSocket.CONNECTING)
-    ) {
-      return;
-    }
-
-    // The browser automatically sends the session_id cookie here —
-    // same as every other request to localhost:8080.
-    const ws = new WebSocket(WS_URL);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      console.log("[ws] connected");
-      setIsConnected(true);
-      reconnectCount.current = 0; // reset on successful connect
-    };
-
-    ws.onclose = (event) => {
-      console.log("[ws] disconnected", event.code, event.reason);
-      setIsConnected(false);
-      wsRef.current = null;
-
-      // Auto-reconnect unless the server intentionally closed (code 1000)
-      // or we've hit the retry limit.
-      if (
-        event.code !== 1000 &&
-        reconnectCount.current < MAX_RECONNECT_TRIES
-      ) {
-        reconnectCount.current += 1;
-        console.log(`[ws] reconnecting in ${RECONNECT_DELAY_MS}ms (attempt ${reconnectCount.current})`);
-        reconnectTimer.current = setTimeout(connect, RECONNECT_DELAY_MS);
-      }
-    };
-
-    ws.onerror = (error) => {
-      console.error("[ws] error:", error);
-      // onclose fires right after onerror — reconnect logic lives there.
-    };
-
-    ws.onmessage = (event) => {
-      // The Go backend may batch multiple JSON messages separated by \n
-      // (see writePump in client.go). Split and handle each one.
-      const lines = event.data.split("\n").filter(Boolean);
-
-      for (const line of lines) {
-        let msg;
-        try {
-          msg = JSON.parse(line);
-        } catch (e) {
-          console.warn("[ws] bad JSON:", line);
-          continue;
-        }
-
-        handleMessage(msg);
-      }
-    };
-  }, []); // no deps — connect is stable, handlers read from ref
 
   // ── Message dispatcher ────────────────────────────────────────────────────
   const handleMessage = useCallback((msg) => {
@@ -160,6 +101,75 @@ export function useWebSocket({
         console.warn("[ws] unknown message type:", msg.type);
     }
   }, []);
+
+  // ── Connect ────────────────────────────────────────────────────────────────
+  const connect = useCallback(() => {
+    // Don't open a second connection if one is already open or connecting.
+    if (
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN ||
+       wsRef.current.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+
+    // The browser automatically sends the session_id cookie here —
+    // same as every other request to localhost:8080.
+    const ws = new WebSocket(websocketURL());
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      console.log("[ws] connected");
+      setIsConnected(true);
+      reconnectCount.current = 0; // reset on successful connect
+    };
+
+    ws.onclose = (event) => {
+      console.log("[ws] disconnected", event.code, event.reason);
+      setIsConnected(false);
+      wsRef.current = null;
+
+      // Auto-reconnect unless the server intentionally closed (code 1000)
+      // or we've hit the retry limit.
+      if (
+        event.code !== 1000 &&
+        reconnectCount.current < MAX_RECONNECT_TRIES
+      ) {
+        reconnectCount.current += 1;
+        console.log(`[ws] reconnecting in ${RECONNECT_DELAY_MS}ms (attempt ${reconnectCount.current})`);
+        reconnectTimer.current = setTimeout(() => {
+          connectRef.current?.();
+        }, RECONNECT_DELAY_MS);
+      }
+    };
+
+    ws.onerror = (error) => {
+      console.error("[ws] error:", error);
+      // onclose fires right after onerror — reconnect logic lives there.
+    };
+
+    ws.onmessage = (event) => {
+      // The Go backend may batch multiple JSON messages separated by \n
+      // (see writePump in client.go). Split and handle each one.
+      const lines = event.data.split("\n").filter(Boolean);
+
+      for (const line of lines) {
+        let msg;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          console.warn("[ws] bad JSON:", line);
+          continue;
+        }
+
+        handleMessage(msg);
+      }
+    };
+  }, [handleMessage]);
+
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
 
   // ── Send ──────────────────────────────────────────────────────────────────
   /**

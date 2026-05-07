@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -17,18 +18,30 @@ const (
 )
 
 // upgrader promotes a plain HTTP connection to WebSocket.
-// CheckOrigin allows common local dev origins and localhost:8080 (backend/prod).
+// CheckOrigin allows local dev origins and same-host backend/prod requests.
 // Update the allowed origins list before going to production.
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 1024,
 	CheckOrigin: func(r *http.Request) bool {
-		allowed := map[string]bool{
-			"http://localhost:3000": true, // React dev server (npm start)
-			"http://localhost:5173": true, // Vite dev server
-			"http://localhost:8080": true, // backend / production
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return true
 		}
-		return allowed[r.Header.Get("Origin")]
+
+		originURL, err := url.Parse(origin)
+		if err != nil {
+			log.Printf("[ws] rejected origin %q: %v", origin, err)
+			return false
+		}
+
+		host := originURL.Hostname()
+		if host == "localhost"{
+			return true
+		}
+
+		log.Printf("[ws] rejected origin %q for host %q", origin, r.Host)
+		return false
 	},
 }
 
