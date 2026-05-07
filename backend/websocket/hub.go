@@ -142,3 +142,16 @@ func (h *Hub) SendNotification(toUserID int64, payload any) {
 		Payload: data,
 	}
 }
+
+// SendPrivateMessage delivers a persisted direct message to one connected user.
+func (h *Hub) SendPrivateMessage(toUserID int64, payload any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	h.broadcast <- &Message{
+		Type:    TypePrivateMessage,
+		ToID:    &toUserID,
+		Payload: data,
+	}
+}

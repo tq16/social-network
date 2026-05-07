@@ -37,6 +37,7 @@ const MAX_RECONNECT_TRIES = 5;   // give up after 5 failed attempts
  * @param {object} handlers - optional callbacks for each message type
  */
 export function useWebSocket({
+  enabled = true,
   onPrivateMessage,
   onGroupMessage,
   onNotification,
@@ -212,6 +213,14 @@ export function useWebSocket({
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
   useEffect(() => {
+    if (!enabled) {
+      clearTimeout(reconnectTimer.current);
+      if (wsRef.current) {
+        wsRef.current.close(1000, "websocket disabled");
+      }
+      return undefined;
+    }
+
     connect();
 
     return () => {
@@ -221,7 +230,7 @@ export function useWebSocket({
         wsRef.current.close(1000, "component unmounted");
       }
     };
-  }, [connect]);
+  }, [connect, enabled]);
 
   // ── Public API ────────────────────────────────────────────────────────────
   return {
