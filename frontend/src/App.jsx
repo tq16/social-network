@@ -209,7 +209,7 @@ export default function App() {
 
   async function handleViewProfile(event) {
     event.preventDefault();
-    if (!viewUserID.trim()) return
+    if (!viewUserID.trim()) return;
 
     setLoading(true);
     try {
@@ -382,7 +382,13 @@ export default function App() {
 
         <h3>Viewed Profile</h3>
         {viewedProfile ? (
-          <pre>{JSON.stringify(viewedProfile, null, 2)}</pre>
+          <>
+            <p>
+              Profile: {viewedProfile.is_private ? "Private" : "Public"} | Access:{" "}
+              {viewedProfile.can_view_private ? "Full" : "Restricted"}
+            </p>
+            <pre>{JSON.stringify(viewedProfile, null, 2)}</pre>
+          </>
         ) : (
           <p>No viewed profile yet.</p>
         )}
