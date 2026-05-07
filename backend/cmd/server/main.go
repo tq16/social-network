@@ -9,6 +9,7 @@ import (
 	"social-network/backend/auth"
 	"social-network/backend/db"
 	"social-network/backend/posts"
+	"social-network/backend/profiles"
 	"social-network/backend/sessions"
 	"social-network/backend/users"
 	ws "social-network/backend/websocket"
@@ -36,6 +37,8 @@ func main() {
 	authMiddleware := auth.NewMiddleware(sessionRepo)
 	postRepo := posts.NewRepository(database)
 	postHandler := &posts.Handler{Posts: postRepo}
+	profileRepo := profiles.NewRepository(database)
+	profileHandler := &profiles.Handler{Profiles: profileRepo}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +51,12 @@ func main() {
 	mux.HandleFunc("POST /auth/login", authHandler.Login)
 	mux.HandleFunc("POST /auth/logout", authHandler.Logout)
 	mux.Handle("GET /auth/me", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.Me)))
+
+	// Profile
+	mux.Handle("GET /profile/me", authMiddleware.RequireAuth(http.HandlerFunc(profileHandler.GetMyProfile)))
+	mux.Handle("PATCH /profile/me", authMiddleware.RequireAuth(http.HandlerFunc(profileHandler.UpdateMyProfile)))
+	mux.Handle("PATCH /profile/me/privacy", authMiddleware.RequireAuth(http.HandlerFunc(profileHandler.UpdateMyPrivacy)))
+	mux.Handle("GET /profiles/{id}", authMiddleware.RequireAuth(http.HandlerFunc(profileHandler.GetUserProfile)))
 
 	// WebSocket
 	mux.Handle("GET /ws", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.WSHandler)))

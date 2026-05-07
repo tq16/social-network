@@ -12,6 +12,7 @@ type User struct {
 	IsPrivate   bool   `json:"is_private"`
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
+	LastSeen    string `json:"last_seen,omitempty"`
 }
 
 type CreateUserParams struct {

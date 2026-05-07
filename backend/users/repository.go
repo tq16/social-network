@@ -3,6 +3,7 @@ package users
 import (
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 type Repository struct {
@@ -63,7 +64,8 @@ func (r *Repository) GetByID(id int64) (User, error) {
 			about_me,
 			is_private,
 			created_at,
-			updated_at
+			updated_at,
+			last_seen
 		FROM users
 		WHERE id = ?
 	`, id)
@@ -90,6 +92,7 @@ func (r *Repository) GetByLogin(login string) (User, string, error) {
 			is_private,
 			created_at,
 			updated_at,
+			last_seen,
 			password_hash
 		FROM users
 		WHERE email = ? OR nickname = ?
@@ -115,6 +118,8 @@ func scanUser(s scanner) (User, error) {
 		nickname  sql.NullString
 		aboutMe   sql.NullString
 		isPrivate int
+		lastSeen sql.NullString
+
 	)
 
 	if err := s.Scan(
@@ -129,6 +134,7 @@ func scanUser(s scanner) (User, error) {
 		&isPrivate,
 		&user.CreatedAt,
 		&user.UpdatedAt,
+		&lastSeen,
 	); err != nil {
 		return User{}, err
 	}
@@ -137,6 +143,8 @@ func scanUser(s scanner) (User, error) {
 	user.Nickname = nickname.String
 	user.AboutMe = aboutMe.String
 	user.IsPrivate = isPrivate == 1
+	user.LastSeen = lastSeen.String
+
 
 	return user, nil
 }
@@ -148,6 +156,7 @@ func scanUserWithPassword(s scanner) (User, string, error) {
 		nickname     sql.NullString
 		aboutMe      sql.NullString
 		isPrivate    int
+		lastSeen sql.NullString
 		passwordHash string
 	)
 
@@ -163,6 +172,7 @@ func scanUserWithPassword(s scanner) (User, string, error) {
 		&isPrivate,
 		&user.CreatedAt,
 		&user.UpdatedAt,
+		&lastSeen,
 		&passwordHash,
 	); err != nil {
 		return User{}, "", err
@@ -172,6 +182,7 @@ func scanUserWithPassword(s scanner) (User, string, error) {
 	user.Nickname = nickname.String
 	user.AboutMe = aboutMe.String
 	user.IsPrivate = isPrivate == 1
+	user.LastSeen = lastSeen.String
 
 	return user, passwordHash, nil
 }
@@ -181,4 +192,16 @@ func boolToInt(value bool) int {
 		return 1
 	}
 	return 0
+}
+
+func (r *Repository) UpdateLastSeen(userID int64, at time.Time) error {
+	_, err := r.DB.Exec(`
+		UPDATE users
+		SET last_seen = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?
+	`, at.UTC().Format("2006-01-02 15:04:05"), userID)
+	if err != nil {
+		return fmt.Errorf("update last seen: %w", err)
+	}
+	return nil
 }

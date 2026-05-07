@@ -21,12 +21,52 @@ export default function App() {
   const [registerForm, setRegisterForm] = useState(initialRegisterForm);
   const [loginForm, setLoginForm] = useState(initialLoginForm);
   const [currentUser, setCurrentUser] = useState(null);
+  const [myProfile, setMyProfile] = useState(null);
+  const [editProfileForm, setEditProfileForm] = useState({
+    first_name: "",
+    last_name: "",
+    nickname: "",
+    about_me: "",
+    avatar_url: "",
+  });
+  const [viewUserID, setViewUserID] = useState("");
+  const [viewedProfile, setViewedProfile] = useState(null);
   const [status, setStatus] = useState("Checking current session...");
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    void loadCurrentUser();
-  }, []);
+  void (async () => {
+    try {
+      await loadCurrentUser();
+      await loadMyProfile();
+    } catch {
+      // loadCurrentUser already handles no-session state
+    }
+  })();
+}, []);
+
+  useEffect(() => {
+    if (!myProfile) return;
+    setEditProfileForm({
+      first_name: myProfile.first_name || "",
+      last_name: myProfile.last_name || "",
+      nickname: myProfile.nickname || "",
+      about_me: myProfile.about_me || "",
+      avatar_url: myProfile.avatar_url || "",
+    });
+  }, [myProfile]);
+
+
+
+  async function loadMyProfile() {
+    try {
+      const data = await request("/profile/me");
+      setMyProfile(data.profile || null);
+    } catch {
+      setMyProfile(null);
+    }
+  }
+
 
   async function request(path, options = {}) {
     const response = await fetch(path, {
@@ -56,6 +96,7 @@ export default function App() {
       setStatus("Session is active.");
     } catch {
       setCurrentUser(null);
+      setMyProfile(null);
       setStatus("No active session.");
     }
   }
@@ -65,12 +106,17 @@ export default function App() {
     setLoading(true);
 
     try {
+      const registeredLogin = (registerForm.nickname || registerForm.email || "").trim();
       const data = await request("/auth/register", {
         method: "POST",
         body: registerForm,
       });
 
-      setStatus(data.message || "User registered successfully.");
+      setStatus((data.message || "User registered successfully.") + " You can now log in.");
+      setLoginForm((prev) => ({
+        ...prev,
+        login: registeredLogin,
+      }));
       setRegisterForm(initialRegisterForm);
     } catch (error) {
       setStatus(error.message);
@@ -93,6 +139,7 @@ export default function App() {
       setStatus(data.message || "Login successful.");
       setLoginForm(initialLoginForm);
       await loadCurrentUser();
+      await loadMyProfile();
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -124,6 +171,60 @@ export default function App() {
     }
   }
 
+  async function handleUpdateProfile(event) {
+    event.preventDefault();
+    setLoading(true);
+
+    try {
+      const data = await request("/profile/me", {
+        method: "PATCH",
+        body: editProfileForm,
+      });
+      setStatus(data.message || "Profile updated.");
+      await loadMyProfile();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleTogglePrivacy(event) {
+    const isPrivate = event.target.checked;
+    setLoading(true);
+
+    try {
+      const data = await request("/profile/me/privacy", {
+        method: "PATCH",
+        body: { is_private: isPrivate },
+      });
+      setStatus(data.message || "Privacy updated.");
+      await loadMyProfile();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleViewProfile(event) {
+    event.preventDefault();
+    if (!viewUserID.trim()) return
+
+    setLoading(true);
+    try {
+      const data = await request(`/profiles/${viewUserID.trim()}`);
+      setViewedProfile(data.profile || null);
+      setStatus("Profile loaded.");
+    } catch (error) {
+      setViewedProfile(null);
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+
   function updateRegisterField(event) {
     const { name, value, type, checked } = event.target;
     setRegisterForm((prev) => ({
@@ -139,6 +240,15 @@ export default function App() {
       [name]: value,
     }));
   }
+
+  function updateEditProfileField(event) {
+    const { name, value } = event.target;
+    setEditProfileForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
+
 
   return (
     <main className="page">
@@ -172,6 +282,108 @@ export default function App() {
           <pre>{JSON.stringify(currentUser, null, 2)}</pre>
         ) : (
           <p>No logged-in user yet.</p>
+        )}
+      </section>
+
+      <section className="current-user-card">
+        <h2>My Profile</h2>
+        {myProfile ? <pre>{JSON.stringify(myProfile, null, 2)}</pre> : <p>No profile loaded.</p>}
+      </section>
+
+      <section className="current-user-card">
+        <h2>Privacy</h2>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={Boolean(myProfile?.is_private)}
+            onChange={handleTogglePrivacy}
+            disabled={loading || !currentUser}
+          />
+          Private profile
+        </label>
+      </section>
+
+      <section className="current-user-card">
+        <form className="panel" onSubmit={handleUpdateProfile}>
+          <h2>Edit Profile</h2>
+
+          <label>
+            First Name
+            <input
+              name="first_name"
+              value={editProfileForm.first_name}
+              onChange={updateEditProfileField}
+              required
+            />
+          </label>
+
+          <label>
+            Last Name
+            <input
+              name="last_name"
+              value={editProfileForm.last_name}
+              onChange={updateEditProfileField}
+              required
+            />
+          </label>
+
+          <label>
+            Nickname
+            <input
+              name="nickname"
+              value={editProfileForm.nickname}
+              onChange={updateEditProfileField}
+            />
+          </label>
+
+          <label>
+            About Me
+            <textarea
+              name="about_me"
+              value={editProfileForm.about_me}
+              onChange={updateEditProfileField}
+              rows="3"
+            />
+          </label>
+
+          <label>
+            Avatar URL
+            <input
+              name="avatar_url"
+              value={editProfileForm.avatar_url}
+              onChange={updateEditProfileField}
+            />
+          </label>
+
+          <button type="submit" disabled={loading || !currentUser}>
+            Save Profile
+          </button>
+        </form>
+      </section>
+
+      <section className="current-user-card">
+        <form className="panel" onSubmit={handleViewProfile}>
+          <h2>View Profile</h2>
+
+          <label>
+            User ID
+            <input
+              value={viewUserID}
+              onChange={(event) => setViewUserID(event.target.value)}
+              placeholder="e.g. 1"
+            />
+          </label>
+
+          <button type="submit" disabled={loading || !currentUser}>
+            Load Profile
+          </button>
+        </form>
+
+        <h3>Viewed Profile</h3>
+        {viewedProfile ? (
+          <pre>{JSON.stringify(viewedProfile, null, 2)}</pre>
+        ) : (
+          <p>No viewed profile yet.</p>
         )}
       </section>
 
