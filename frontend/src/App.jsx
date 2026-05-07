@@ -1214,6 +1214,7 @@ function HomePage({
   );
 }
 
+
 function ProfileCard({ user }) {
   return (
     <article className="profile-card">
