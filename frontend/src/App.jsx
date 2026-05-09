@@ -21,8 +21,9 @@ const initialLoginForm = {
 
 const initialPostForm = {
   content: "",
-  image_url: "",
+  image_file: null,
   privacy: "public",
+  selected_followers: "",
 };
 
 const initialChatForm = {
@@ -30,6 +31,8 @@ const initialChatForm = {
   target_user_id: "",
   content: "",
 };
+
+const REQUEST_TIMEOUT_MS = 12000;
 
 function getCurrentPath() {
   return window.location.pathname || "/";
@@ -75,6 +78,10 @@ export default function App() {
   const [postForm, setPostForm] = useState(initialPostForm);
   const [feed, setFeed] = useState([]);
   const [myPosts, setMyPosts] = useState([]);
+  const [commentsByPost, setCommentsByPost] = useState({});
+  const [openComments, setOpenComments] = useState({});
+  const [commentDrafts, setCommentDrafts] = useState({});
+  const [commentLoading, setCommentLoading] = useState({});
   const [followTargetLogin, setFollowTargetLogin] = useState("");
   const [inspectUserLogin, setInspectUserLogin] = useState("");
   const [pendingRequests, setPendingRequests] = useState([]);
@@ -165,6 +172,10 @@ export default function App() {
       setNetworkFollowing([]);
       setChatMessages([]);
       setChatForm(initialChatForm);
+      setCommentsByPost({});
+      setOpenComments({});
+      setCommentDrafts({});
+      setCommentLoading({});
     }
   }, [currentUser]);
 
@@ -183,15 +194,32 @@ export default function App() {
   }, [myProfile]);
 
   async function request(pathname, options = {}) {
-    const response = await fetch(pathname, {
-      method: options.method || "GET",
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.headers || {}),
-      },
-      body: options.body ? JSON.stringify(options.body) : undefined,
-      credentials: "include",
-    });
+    const isFormData = options.body instanceof FormData;
+    const controller = new AbortController();
+    const timeoutID = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    let response;
+    try {
+      response = await fetch(pathname, {
+        method: options.method || "GET",
+        headers: isFormData
+          ? { ...(options.headers || {}) }
+          : {
+              "Content-Type": "application/json",
+              ...(options.headers || {}),
+            },
+        body: isFormData ? options.body : options.body ? JSON.stringify(options.body) : undefined,
+        credentials: "include",
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        throw new Error("Request timed out. Make sure the Go backend is running on localhost:8080.");
+      }
+      throw new Error("Could not reach the backend. Make sure the Go server is running before using the app.");
+    } finally {
+      window.clearTimeout(timeoutID);
+    }
 
     const text = await response.text();
     let data = null;
@@ -386,20 +414,37 @@ export default function App() {
 
   async function handleCreatePost(event) {
     event.preventDefault();
-    if (!postForm.content.trim()) {
-      setStatus("Post content is required.");
+    if (!postForm.content.trim() && !postForm.image_file) {
+      setStatus("Post content or image is required.");
       return;
     }
 
     setLoading(true);
     try {
+      const formData = new FormData();
+      formData.append("content", postForm.content.trim());
+      formData.append("privacy", postForm.privacy);
+      if (postForm.image_file) {
+        formData.append("image", postForm.image_file);
+      }
+
+      if (postForm.privacy === "private") {
+        const selectedFollowers = postForm.selected_followers
+          .split(",")
+          .map((value) => value.trim())
+          .filter(Boolean);
+
+        if (selectedFollowers.length === 0) {
+          throw new Error("Enter follower usernames or emails for selected-followers privacy.");
+        }
+
+        const selectedUsers = await Promise.all(selectedFollowers.map((login) => resolveUser(login)));
+        formData.append("allowed_user_ids", selectedUsers.map((user) => user.id).join(","));
+      }
+
       await request("/posts", {
         method: "POST",
-        body: {
-          content: postForm.content,
-          image_url: postForm.image_url.trim() || undefined,
-          privacy: postForm.privacy,
-        },
+        body: formData,
       });
       setPostForm(initialPostForm);
       setStatus("Post created.");
@@ -423,6 +468,96 @@ export default function App() {
       if (currentUser) {
         await loadMyPosts(currentUser.id);
       }
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+
+  async function loadCommentsForPost(postID, options = {}) {
+    const { silent = false } = options;
+
+    setCommentLoading((prev) => ({
+      ...prev,
+      [postID]: true,
+    }));
+
+    try {
+      const data = await request(`/posts/${postID}/comments`);
+      setCommentsByPost((prev) => ({
+        ...prev,
+        [postID]: data.comments || [],
+      }));
+      if (!silent) {
+        setStatus("Loaded comments.");
+      }
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setCommentLoading((prev) => ({
+        ...prev,
+        [postID]: false,
+      }));
+    }
+  }
+
+  async function toggleComments(postID) {
+    const isOpen = Boolean(openComments[postID]);
+    if (isOpen) {
+      setOpenComments((prev) => ({
+        ...prev,
+        [postID]: false,
+      }));
+      return;
+    }
+
+    setOpenComments((prev) => ({
+      ...prev,
+      [postID]: true,
+    }));
+
+    if (!commentsByPost[postID]) {
+      await loadCommentsForPost(postID, { silent: true });
+    }
+  }
+
+  async function handleInlineCommentCreate(postID, event) {
+    event.preventDefault();
+    const draft = commentDrafts[postID] || { content: "", image_file: null };
+
+    if (!draft.content.trim() && !draft.image_file) {
+      setStatus("Comment content or image is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append("content", draft.content.trim());
+      if (draft.image_file) {
+        formData.append("image", draft.image_file);
+      }
+      const data = await request(`/posts/${postID}/comments`, {
+        method: "POST",
+        body: formData,
+      });
+      if (data.comment) {
+        setCommentsByPost((prev) => ({
+          ...prev,
+          [postID]: [...(prev[postID] || []), data.comment],
+        }));
+      }
+      setCommentDrafts((prev) => ({
+        ...prev,
+        [postID]: { content: "", image_file: null },
+      }));
+      setOpenComments((prev) => ({
+        ...prev,
+        [postID]: true,
+      }));
+      setStatus("Comment created.");
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -683,10 +818,22 @@ export default function App() {
   }
 
   function updatePostField(event) {
-    const { name, value } = event.target;
+    const { name, value, files, type } = event.target;
     setPostForm((prev) => ({
       ...prev,
-      [name]: value,
+      [name]: type === "file" ? files?.[0] || null : value,
+    }));
+  }
+
+
+  function updateCommentDraft(postID, event) {
+    const { name, value, files, type } = event.target;
+    setCommentDrafts((prev) => ({
+      ...prev,
+      [postID]: {
+        ...(prev[postID] || { content: "", image_file: null }),
+        [name]: type === "file" ? files?.[0] || null : value,
+      },
     }));
   }
 
@@ -857,12 +1004,19 @@ export default function App() {
           myFollowing={myFollowing}
           chatForm={chatForm}
           chatMessages={chatMessages}
+          commentsByPost={commentsByPost}
+          openComments={openComments}
+          commentDrafts={commentDrafts}
+          commentLoading={commentLoading}
           isChatConnected={isChatConnected}
           loading={loading}
           onPostChange={updatePostField}
+          onCommentDraftChange={updateCommentDraft}
           onChatChange={updateChatField}
           onCreatePost={handleCreatePost}
+          onCreateInlineComment={handleInlineCommentCreate}
           onDeletePost={handleDeletePost}
+          onToggleComments={toggleComments}
           onLoadFeed={loadFeed}
           onLoadChat={handleLoadChat}
           onSendChat={handleSendChat}
@@ -1195,12 +1349,19 @@ function HomePage({
   myFollowing,
   chatForm,
   chatMessages,
+  commentsByPost,
+  openComments,
+  commentDrafts,
+  commentLoading,
   isChatConnected,
   loading,
   onPostChange,
+  onCommentDraftChange,
   onChatChange,
   onCreatePost,
+  onCreateInlineComment,
   onDeletePost,
+  onToggleComments,
   onLoadFeed,
   onLoadChat,
   onSendChat,
@@ -1251,7 +1412,19 @@ function HomePage({
             Refresh Feed
           </button>
         </div>
-        <FeedList posts={feed} currentUser={currentUser} onDeletePost={onDeletePost} loading={loading} />
+        <FeedList
+          posts={feed}
+          currentUser={currentUser}
+          onDeletePost={onDeletePost}
+          loading={loading}
+          commentsByPost={commentsByPost}
+          openComments={openComments}
+          commentDrafts={commentDrafts}
+          commentLoading={commentLoading}
+          onToggleComments={onToggleComments}
+          onCommentDraftChange={onCommentDraftChange}
+          onCreateInlineComment={onCreateInlineComment}
+        />
       </section>
 
       <aside className="right-rail">
@@ -1325,27 +1498,43 @@ function PostComposer({ user, form, loading, onChange, onSubmit }) {
           placeholder={`What is happening, ${user.first_name}?`}
         />
       </div>
-      <div className="composer-tools">
-        <input
-          name="image_url"
-          value={form.image_url}
-          onChange={onChange}
-          placeholder="Optional image URL"
-        />
+      <div className="composer-tools composer-stack">
+        <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onChange} />
         <select name="privacy" value={form.privacy} onChange={onChange}>
           <option value="public">Public</option>
           <option value="followers">Followers only</option>
-          <option value="private">Private</option>
+          <option value="private">Selected followers only</option>
         </select>
+        {form.privacy === "private" ? (
+          <input
+            name="selected_followers"
+            value={form.selected_followers}
+            onChange={onChange}
+            placeholder="Comma-separated follower usernames or emails"
+          />
+        ) : null}
         <button type="submit" disabled={loading}>
           Post
         </button>
       </div>
+      <p className="inline-note">Images support JPEG, PNG, and GIF.</p>
     </form>
   );
 }
 
-function FeedList({ posts, currentUser, onDeletePost, loading }) {
+function FeedList({
+  posts,
+  currentUser,
+  onDeletePost,
+  loading,
+  commentsByPost = {},
+  openComments = {},
+  commentDrafts = {},
+  commentLoading = {},
+  onToggleComments,
+  onCommentDraftChange,
+  onCreateInlineComment,
+}) {
   if (!posts.length) {
     return (
       <article className="empty-feed">
@@ -1354,6 +1543,8 @@ function FeedList({ posts, currentUser, onDeletePost, loading }) {
       </article>
     );
   }
+
+  const supportsComments = Boolean(onToggleComments && onCommentDraftChange && onCreateInlineComment);
 
   return (
     <div className="feed-list">
@@ -1368,8 +1559,21 @@ function FeedList({ posts, currentUser, onDeletePost, loading }) {
           </header>
           <p className="post-content">{post.content}</p>
           {post.image_url ? <img className="post-image" src={post.image_url} alt="" /> : null}
-          <footer className="post-footer">
-            <span>Post #{post.id}</span>
+          <footer className="post-footer post-actions">
+            <div className="button-row">
+              <span>Post #{post.id}</span>
+              {supportsComments ? (
+                <button
+                  className="ghost-button"
+                  type="button"
+                  onClick={() => onToggleComments(post.id)}
+                  disabled={Boolean(commentLoading[post.id])}
+                >
+                  {openComments[post.id] ? "Hide comments" : "Comments"}
+                </button>
+              ) : null}
+              {commentLoading[post.id] ? <span className="muted">Loading...</span> : null}
+            </div>
             {post.user_id === currentUser.id ? (
               <button
                 className="text-button danger"
@@ -1381,9 +1585,60 @@ function FeedList({ posts, currentUser, onDeletePost, loading }) {
               </button>
             ) : null}
           </footer>
+          {supportsComments && openComments[post.id] ? (
+            <PostComments
+              postID={post.id}
+              comments={commentsByPost[post.id] || []}
+              draft={commentDrafts[post.id] || { content: "", image_file: null }}
+              loading={loading}
+              onDraftChange={onCommentDraftChange}
+              onSubmit={onCreateInlineComment}
+            />
+          ) : null}
         </article>
       ))}
     </div>
+  );
+}
+
+function PostComments({ postID, comments, draft, loading, onDraftChange, onSubmit }) {
+  return (
+    <section className="post-comments">
+      <div className="comment-list">
+        {comments.length === 0 ? (
+          <p className="muted">No comments yet. Be the first to reply.</p>
+        ) : (
+          comments.map((comment) => (
+            <div className="comment-card" key={comment.id}>
+              <strong>User #{comment.user_id}</strong>
+              <p>{comment.content || "Image comment"}</p>
+              {comment.image_url ? <img className="post-image" src={comment.image_url} alt="" /> : null}
+              <span>{comment.created_at}</span>
+            </div>
+          ))
+        )}
+      </div>
+
+      <form className="comment-form-inline" onSubmit={(event) => onSubmit(postID, event)}>
+        <textarea
+          name="content"
+          value={draft.content}
+          onChange={(event) => onDraftChange(postID, event)}
+          rows="3"
+          placeholder="Write a comment"
+        />
+        <div className="comment-form-actions">
+          <input
+            name="image_file"
+            type="file"
+            accept="image/jpeg,image/png,image/gif"
+            onChange={(event) => onDraftChange(postID, event)}
+          />
+          <button type="submit" disabled={loading}>Add comment</button>
+        </div>
+        {draft.image_file ? <p className="inline-note">Attached: {draft.image_file.name}</p> : null}
+      </form>
+    </section>
   );
 }
 
@@ -1565,3 +1820,8 @@ function MiniUserList({ title, users, onSelectUser, actionLabel = "Open" }) {
     </div>
   );
 }
+
+
+
+
+

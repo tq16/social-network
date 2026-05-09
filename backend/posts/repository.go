@@ -3,6 +3,7 @@ package posts
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 type Repository struct {
@@ -13,18 +14,22 @@ func NewRepository(db *sql.DB) *Repository {
 	return &Repository{db: db}
 }
 
-// Create inserts a new post and returns it with its generated ID.
 func (r *Repository) Create(userID int64, req CreatePostRequest) (*Post, error) {
 	privacy := req.Privacy
 	if privacy == "" {
 		privacy = "public"
 	}
 
-	res, err := r.db.Exec(`
+	tx, err := r.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("begin create post: %w", err)
+	}
+	defer tx.Rollback()
+
+	res, err := tx.Exec(`
 		INSERT INTO posts (user_id, content, image_url, privacy)
-		VALUES (?, ?, ?, ?)`,
-		userID, req.Content, req.ImageURL, privacy,
-	)
+		VALUES (?, ?, ?, ?)
+	`, userID, req.Content, req.ImageURL, privacy)
 	if err != nil {
 		return nil, fmt.Errorf("create post: %w", err)
 	}
@@ -34,18 +39,37 @@ func (r *Repository) Create(userID int64, req CreatePostRequest) (*Post, error) 
 		return nil, fmt.Errorf("get post id: %w", err)
 	}
 
+	if privacy == "private" {
+		for _, allowedUserID := range req.AllowedUserIDs {
+			if _, err := tx.Exec(`
+				INSERT INTO post_allowed_users (post_id, allowed_user_id)
+				VALUES (?, ?)
+			`, id, allowedUserID); err != nil {
+				return nil, fmt.Errorf("add post allowed user: %w", err)
+			}
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit create post: %w", err)
+	}
+
 	return r.GetByID(id)
 }
 
-// GetByID fetches a single post by its ID.
 func (r *Repository) GetByID(id int64) (*Post, error) {
 	post := &Post{}
 	err := r.db.QueryRow(`
 		SELECT id, user_id, content, image_url, privacy, created_at, updated_at
-		FROM posts WHERE id = ?`, id,
-	).Scan(
-		&post.ID, &post.UserID, &post.Content, &post.ImageURL,
-		&post.Privacy, &post.CreatedAt, &post.UpdatedAt,
+		FROM posts WHERE id = ?
+	`, id).Scan(
+		&post.ID,
+		&post.UserID,
+		&post.Content,
+		&post.ImageURL,
+		&post.Privacy,
+		&post.CreatedAt,
+		&post.UpdatedAt,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -53,11 +77,12 @@ func (r *Repository) GetByID(id int64) (*Post, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get post: %w", err)
 	}
+	if err := r.loadAllowedUserIDs(post); err != nil {
+		return nil, err
+	}
 	return post, nil
 }
 
-// GetFeed returns posts visible to viewerID ordered by newest first.
-// Includes: own posts + public posts + followers-only posts from followed users.
 func (r *Repository) GetFeed(viewerID int64, limit, offset int) ([]*Post, error) {
 	rows, err := r.db.Query(`
 		SELECT p.id, p.user_id, p.content, p.image_url, p.privacy, p.created_at, p.updated_at
@@ -72,19 +97,24 @@ func (r *Repository) GetFeed(viewerID int64, limit, offset int) ([]*Post, error)
 					WHERE f.follower_id = ? AND f.followed_id = p.user_id
 				)
 			)
-		ORDER BY p.created_at DESC
-		LIMIT ? OFFSET ?`,
-		viewerID, viewerID, limit, offset,
-	)
+			OR (
+				p.privacy = 'private'
+				AND EXISTS (
+					SELECT 1 FROM post_allowed_users pau
+					WHERE pau.post_id = p.id AND pau.allowed_user_id = ?
+				)
+			)
+		ORDER BY p.created_at DESC, p.id DESC
+		LIMIT ? OFFSET ?
+	`, viewerID, viewerID, viewerID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("get feed: %w", err)
 	}
 	defer rows.Close()
 
-	return scanPosts(rows)
+	return r.scanPosts(rows)
 }
 
-// GetByUserID returns all posts by a specific user that viewerID is allowed to see.
 func (r *Repository) GetByUserID(userID, viewerID int64, limit, offset int) ([]*Post, error) {
 	rows, err := r.db.Query(`
 		SELECT p.id, p.user_id, p.content, p.image_url, p.privacy, p.created_at, p.updated_at
@@ -100,24 +130,27 @@ func (r *Repository) GetByUserID(userID, viewerID int64, limit, offset int) ([]*
 						WHERE f.follower_id = ? AND f.followed_id = p.user_id
 					)
 				)
+				OR (
+					p.privacy = 'private'
+					AND EXISTS (
+						SELECT 1 FROM post_allowed_users pau
+						WHERE pau.post_id = p.id AND pau.allowed_user_id = ?
+					)
+				)
 			)
-		ORDER BY p.created_at DESC
-		LIMIT ? OFFSET ?`,
-		userID, viewerID, viewerID, limit, offset,
-	)
+		ORDER BY p.created_at DESC, p.id DESC
+		LIMIT ? OFFSET ?
+	`, userID, viewerID, viewerID, viewerID, limit, offset)
 	if err != nil {
 		return nil, fmt.Errorf("get user posts: %w", err)
 	}
 	defer rows.Close()
 
-	return scanPosts(rows)
+	return r.scanPosts(rows)
 }
 
-// Delete removes a post — only the owner can delete.
 func (r *Repository) Delete(postID, userID int64) error {
-	res, err := r.db.Exec(
-		`DELETE FROM posts WHERE id = ? AND user_id = ?`, postID, userID,
-	)
+	res, err := r.db.Exec(`DELETE FROM posts WHERE id = ? AND user_id = ?`, postID, userID)
 	if err != nil {
 		return fmt.Errorf("delete post: %w", err)
 	}
@@ -128,22 +161,129 @@ func (r *Repository) Delete(postID, userID int64) error {
 	return nil
 }
 
-// scanPosts is a helper to scan multiple post rows.
-func scanPosts(rows *sql.Rows) ([]*Post, error) {
+func (r *Repository) CanViewPost(postID, viewerID int64) (bool, error) {
+	var exists int
+	err := r.db.QueryRow(`
+		SELECT EXISTS (
+			SELECT 1
+			FROM posts p
+			WHERE p.id = ?
+				AND (
+					p.user_id = ?
+					OR p.privacy = 'public'
+					OR (
+						p.privacy = 'followers'
+						AND EXISTS (
+							SELECT 1 FROM followers f
+							WHERE f.follower_id = ? AND f.followed_id = p.user_id
+						)
+					)
+					OR (
+						p.privacy = 'private'
+						AND EXISTS (
+							SELECT 1 FROM post_allowed_users pau
+							WHERE pau.post_id = p.id AND pau.allowed_user_id = ?
+						)
+					)
+				)
+		)
+	`, postID, viewerID, viewerID, viewerID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check post visibility: %w", err)
+	}
+
+	return exists == 1, nil
+}
+
+func (r *Repository) ValidateAllowedFollowers(ownerID int64, allowedUserIDs []int64) error {
+	if len(allowedUserIDs) == 0 {
+		return fmt.Errorf("selected followers are required for private posts")
+	}
+
+	seen := make(map[int64]struct{}, len(allowedUserIDs))
+	placeholders := make([]string, 0, len(allowedUserIDs))
+	args := make([]any, 0, len(allowedUserIDs)+1)
+	args = append(args, ownerID)
+
+	for _, allowedUserID := range allowedUserIDs {
+		if allowedUserID == ownerID {
+			return fmt.Errorf("you cannot add yourself as a selected follower")
+		}
+		if _, ok := seen[allowedUserID]; ok {
+			return fmt.Errorf("selected followers must be unique")
+		}
+		seen[allowedUserID] = struct{}{}
+		placeholders = append(placeholders, "?")
+		args = append(args, allowedUserID)
+	}
+
+	query := fmt.Sprintf(`
+		SELECT COUNT(*)
+		FROM followers
+		WHERE followed_id = ?
+			AND follower_id IN (%s)
+	`, strings.Join(placeholders, ","))
+
+	var count int
+	if err := r.db.QueryRow(query, args...).Scan(&count); err != nil {
+		return fmt.Errorf("validate selected followers: %w", err)
+	}
+	if count != len(allowedUserIDs) {
+		return fmt.Errorf("all selected users must already follow you")
+	}
+
+	return nil
+}
+
+func (r *Repository) scanPosts(rows *sql.Rows) ([]*Post, error) {
 	var posts []*Post
 	for rows.Next() {
-		p := &Post{}
-		err := rows.Scan(
-			&p.ID, &p.UserID, &p.Content, &p.ImageURL,
-			&p.Privacy, &p.CreatedAt, &p.UpdatedAt,
-		)
-		if err != nil {
+		post := &Post{}
+		if err := rows.Scan(
+			&post.ID,
+			&post.UserID,
+			&post.Content,
+			&post.ImageURL,
+			&post.Privacy,
+			&post.CreatedAt,
+			&post.UpdatedAt,
+		); err != nil {
 			return nil, fmt.Errorf("scan post: %w", err)
 		}
-		posts = append(posts, p)
+		if err := r.loadAllowedUserIDs(post); err != nil {
+			return nil, err
+		}
+		posts = append(posts, post)
 	}
 	if posts == nil {
-		posts = []*Post{} // return empty slice, not nil
+		posts = []*Post{}
 	}
-	return posts, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return posts, nil
+}
+
+func (r *Repository) loadAllowedUserIDs(post *Post) error {
+	rows, err := r.db.Query(`
+		SELECT allowed_user_id
+		FROM post_allowed_users
+		WHERE post_id = ?
+		ORDER BY allowed_user_id ASC
+	`, post.ID)
+	if err != nil {
+		return fmt.Errorf("load allowed post users: %w", err)
+	}
+	defer rows.Close()
+
+	post.AllowedUserIDs = []int64{}
+	for rows.Next() {
+		var allowedUserID int64
+		if err := rows.Scan(&allowedUserID); err != nil {
+			return fmt.Errorf("scan allowed post user: %w", err)
+		}
+		post.AllowedUserIDs = append(post.AllowedUserIDs, allowedUserID)
+	}
+
+	return rows.Err()
 }

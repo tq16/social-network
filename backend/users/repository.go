@@ -91,7 +91,8 @@ func (r *Repository) GetByIdentifier(login string) (User, error) {
 			about_me,
 			is_private,
 			created_at,
-			updated_at
+			updated_at,
+			last_seen
 		FROM users
 		WHERE email = ? OR nickname = ?
 		LIMIT 1
@@ -145,8 +146,7 @@ func scanUser(s scanner) (User, error) {
 		nickname  sql.NullString
 		aboutMe   sql.NullString
 		isPrivate int
-		lastSeen sql.NullString
-
+		lastSeen  sql.NullString
 	)
 
 	if err := s.Scan(
@@ -172,7 +172,6 @@ func scanUser(s scanner) (User, error) {
 	user.IsPrivate = isPrivate == 1
 	user.LastSeen = lastSeen.String
 
-
 	return user, nil
 }
 
@@ -183,7 +182,7 @@ func scanUserWithPassword(s scanner) (User, string, error) {
 		nickname     sql.NullString
 		aboutMe      sql.NullString
 		isPrivate    int
-		lastSeen sql.NullString
+		lastSeen     sql.NullString
 		passwordHash string
 	)
 
