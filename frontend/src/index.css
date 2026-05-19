@@ -805,3 +805,49 @@ textarea {
 .comment-form-actions input[type="file"] {
   flex: 1 1 220px;
 }
+.group-grid,
+.event-list,
+.group-section {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.group-card,
+.event-card {
+  display: grid;
+  gap: 0.65rem;
+  border-radius: 22px;
+  background: rgba(241, 245, 249, 0.82);
+  padding: 1rem;
+}
+
+.group-card p,
+.event-card p {
+  margin: 0;
+  color: #586272;
+}
+
+.group-badge,
+.event-response {
+  border-radius: 999px;
+  background: rgba(29, 92, 159, 0.12);
+  color: #1d5c9f;
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 0.28rem 0.7rem;
+}
+
+.group-list-item {
+  display: grid;
+  gap: 0.2rem;
+  border-radius: 18px;
+  background: rgba(29, 92, 159, 0.08);
+  color: #172033;
+  padding: 0.85rem 1rem;
+  text-align: left;
+}
+
+.group-list-item span {
+  color: #586272;
+  font-weight: 600;
+}

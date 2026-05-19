@@ -12,6 +12,7 @@ import (
 	"social-network/backend/comments"
 	"social-network/backend/db"
 	"social-network/backend/follow"
+	"social-network/backend/groups"
 	"social-network/backend/posts"
 	"social-network/backend/profiles"
 	"social-network/backend/sessions"
@@ -38,10 +39,12 @@ func main() {
 	userRepo := users.NewRepository(database)
 	sessionRepo := sessions.NewRepository(database)
 	followRepo := follow.NewRepository(database)
+	groupRepo := groups.NewRepository(database)
 	hub := ws.NewHub()
 	go hub.Run()
 	authHandler := auth.NewHandler(userRepo, sessionRepo, 7*24*time.Hour, hub)
 	followHandler := follow.NewHandler(followRepo, userRepo)
+	groupHandler := groups.NewHandler(groupRepo, userRepo)
 	authMiddleware := auth.NewMiddleware(sessionRepo)
 	uploadService := uploads.NewService(uploadDir)
 	postRepo := posts.NewRepository(database)
@@ -82,6 +85,24 @@ func main() {
 	mux.Handle("GET /users/lookup", http.HandlerFunc(followHandler.ResolveUser))
 	mux.Handle("GET /users/{id}/followers", http.HandlerFunc(followHandler.ListFollowers))
 	mux.Handle("GET /users/{id}/following", http.HandlerFunc(followHandler.ListFollowing))
+
+	// Groups
+	mux.Handle("GET /groups", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.ListGroups)))
+	mux.Handle("GET /groups/mine", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.ListMyGroups)))
+	mux.Handle("POST /groups", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.CreateGroup)))
+	mux.Handle("GET /groups/{id}", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.GetGroup)))
+	mux.Handle("GET /groups/{id}/members", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.ListMembers)))
+	mux.Handle("POST /groups/{id}/invite", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.InviteUser)))
+	mux.Handle("GET /group-invitations", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.ListInvitations)))
+	mux.Handle("POST /group-invitations/{id}/accept", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.AcceptInvitation)))
+	mux.Handle("POST /group-invitations/{id}/reject", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.RejectInvitation)))
+	mux.Handle("POST /groups/{id}/join-requests", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.CreateJoinRequest)))
+	mux.Handle("GET /group-join-requests", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.ListJoinRequests)))
+	mux.Handle("POST /group-join-requests/{id}/accept", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.AcceptJoinRequest)))
+	mux.Handle("POST /group-join-requests/{id}/reject", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.RejectJoinRequest)))
+	mux.Handle("GET /groups/{id}/events", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.ListEvents)))
+	mux.Handle("POST /groups/{id}/events", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.CreateEvent)))
+	mux.Handle("POST /group-events/{id}/respond", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.RespondToEvent)))
 
 	// Profile
 	mux.Handle("GET /profile/me", authMiddleware.RequireAuth(http.HandlerFunc(profileHandler.GetMyProfile)))

@@ -17,6 +17,10 @@ export default defineConfig({
       "/profile/me": { target: "http://localhost:8080", changeOrigin: true },
       "/profile/me/privacy": { target: "http://localhost:8080", changeOrigin: true },
       "/profiles": { target: "http://localhost:8080", changeOrigin: true },
+      "/api/groups": { target: "http://localhost:8080", changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, "") },
+      "/api/group-invitations": { target: "http://localhost:8080", changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, "") },
+      "/api/group-join-requests": { target: "http://localhost:8080", changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, "") },
+      "/api/group-events": { target: "http://localhost:8080", changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, "") },
     },
   },
 });
