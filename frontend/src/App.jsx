@@ -32,6 +32,26 @@ const initialChatForm = {
   content: "",
 };
 
+const initialGroupForm = {
+  title: "",
+  description: "",
+};
+
+const initialGroupEventForm = {
+  title: "",
+  description: "",
+  event_time: "",
+};
+
+const initialGroupChatForm = {
+  content: "",
+};
+
+const initialGroupPostForm = {
+  content: "",
+  image_file: null,
+};
+
 const REQUEST_TIMEOUT_MS = 12000;
 
 function getCurrentPath() {
@@ -89,6 +109,26 @@ export default function App() {
   const [networkFollowing, setNetworkFollowing] = useState([]);
   const [myFollowers, setMyFollowers] = useState([]);
   const [myFollowing, setMyFollowing] = useState([]);
+  const [groups, setGroups] = useState([]);
+  const [myGroups, setMyGroups] = useState([]);
+  const [groupInvitations, setGroupInvitations] = useState([]);
+  const [groupJoinRequests, setGroupJoinRequests] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [selectedGroup, setSelectedGroup] = useState(null);
+  const [selectedGroupMembers, setSelectedGroupMembers] = useState([]);
+  const [selectedGroupEvents, setSelectedGroupEvents] = useState([]);
+  const [selectedGroupPosts, setSelectedGroupPosts] = useState([]);
+  const [groupPostCommentsByPost, setGroupPostCommentsByPost] = useState({});
+  const [groupPostOpenComments, setGroupPostOpenComments] = useState({});
+  const [groupPostCommentDrafts, setGroupPostCommentDrafts] = useState({});
+  const [groupPostCommentLoading, setGroupPostCommentLoading] = useState({});
+  const [groupForm, setGroupForm] = useState(initialGroupForm);
+  const [groupEventForm, setGroupEventForm] = useState(initialGroupEventForm);
+  const [groupPostForm, setGroupPostForm] = useState(initialGroupPostForm);
+  const [groupInviteLogin, setGroupInviteLogin] = useState("");
+  const [groupMessages, setGroupMessages] = useState([]);
+  const [groupChatForm, setGroupChatForm] = useState(initialGroupChatForm);
   const [chatForm, setChatForm] = useState(initialChatForm);
   const [chatMessages, setChatMessages] = useState([]);
   const [chatNotification, setChatNotification] = useState(null);
@@ -119,6 +159,21 @@ export default function App() {
         return [...prev, incoming];
       });
       setStatus("New private message received.");
+    },
+    onGroupMessage: (msg) => {
+      const incoming = msg.payload;
+      const roomID = Number(msg.room_id ?? incoming?.group_id ?? 0);
+      if (!incoming || typeof incoming !== "object" || !selectedGroup || roomID !== Number(selectedGroup.id)) {
+        return;
+      }
+
+      setGroupMessages((prev) => {
+        if (prev.some((message) => message.id === incoming.id)) {
+          return prev;
+        }
+        return [...prev, incoming];
+      });
+      setStatus("New message in " + selectedGroup.title + ".");
     },
   });
 
@@ -161,6 +216,11 @@ export default function App() {
       void loadFeed();
       void loadMyNetwork(currentUser.id);
       void loadMyPosts(currentUser.id);
+      void loadGroups();
+      void loadMyGroups();
+      void loadGroupInvitations();
+      void loadGroupJoinRequests();
+      void loadNotifications();
     } else {
       clearTimeout(notificationTimerRef.current);
       setChatNotification(null);
@@ -170,6 +230,26 @@ export default function App() {
       setMyFollowing([]);
       setNetworkFollowers([]);
       setNetworkFollowing([]);
+      setGroups([]);
+      setMyGroups([]);
+      setGroupInvitations([]);
+      setGroupJoinRequests([]);
+      setNotifications([]);
+      setUnreadNotifications(0);
+      setSelectedGroup(null);
+      setSelectedGroupMembers([]);
+      setSelectedGroupEvents([]);
+      setSelectedGroupPosts([]);
+      setGroupPostCommentsByPost({});
+      setGroupPostOpenComments({});
+      setGroupPostCommentDrafts({});
+      setGroupPostCommentLoading({});
+      setGroupMessages([]);
+      setGroupChatForm(initialGroupChatForm);
+      setGroupPostForm(initialGroupPostForm);
+      setGroupForm(initialGroupForm);
+      setGroupEventForm(initialGroupEventForm);
+      setGroupInviteLogin("");
       setChatMessages([]);
       setChatForm(initialChatForm);
       setCommentsByPost({});
@@ -801,6 +881,451 @@ export default function App() {
     }
   }
 
+  async function loadGroups() {
+    try {
+      const data = await request("/api/groups");
+      setGroups(data.groups || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadMyGroups() {
+    try {
+      const data = await request("/api/groups/mine");
+      setMyGroups(data.groups || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadGroupInvitations() {
+    try {
+      const data = await request("/api/group-invitations");
+      setGroupInvitations(data.invitations || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadGroupJoinRequests() {
+    try {
+      const data = await request("/api/group-join-requests");
+      setGroupJoinRequests(data.requests || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadGroupMessages(groupID) {
+    try {
+      const data = await request("/api/groups/" + groupID + "/messages");
+      setGroupMessages(data.messages || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadGroupPosts(groupID) {
+    try {
+      const data = await request("/api/groups/" + groupID + "/posts");
+      setSelectedGroupPosts(data.posts || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadGroupPostComments(postID, options = {}) {
+    const { silent = false } = options;
+    setGroupPostCommentLoading((prev) => ({ ...prev, [postID]: true }));
+    try {
+      const data = await request("/api/group-posts/" + postID + "/comments");
+      setGroupPostCommentsByPost((prev) => ({ ...prev, [postID]: data.comments || [] }));
+      if (!silent) {
+        setStatus("Loaded group post comments.");
+      }
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setGroupPostCommentLoading((prev) => ({ ...prev, [postID]: false }));
+    }
+  }
+
+  async function loadNotifications() {
+    try {
+      const data = await request("/notifications");
+      setNotifications(data.notifications || []);
+      setUnreadNotifications(data.unread_count || 0);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function handleMarkNotificationRead(notificationID) {
+    setLoading(true);
+    try {
+      const data = await request("/notifications/" + notificationID + "/read", { method: "POST" });
+      await loadNotifications();
+      setStatus(data.message || "Notification marked as read.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleMarkAllNotificationsRead() {
+    setLoading(true);
+    try {
+      const data = await request("/notifications/read-all", { method: "POST" });
+      await loadNotifications();
+      setStatus(data.message || "All notifications marked as read.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function openGroup(groupID) {
+    setLoading(true);
+    try {
+      const groupData = await request("/api/groups/" + groupID);
+      setSelectedGroup(groupData.group || null);
+
+      const membersData = await request("/api/groups/" + groupID + "/members");
+      setSelectedGroupMembers(membersData.members || []);
+
+      if (groupData.group?.is_member) {
+        const eventsData = await request("/api/groups/" + groupID + "/events");
+        setSelectedGroupEvents(eventsData.events || []);
+        await Promise.all([loadGroupMessages(groupID), loadGroupPosts(groupID)]);
+      } else {
+        setSelectedGroupEvents([]);
+        setSelectedGroupPosts([]);
+        setGroupMessages([]);
+      }
+
+      setStatus("Opened group " + (groupData.group?.title || "") + ".");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateGroup(event) {
+    event.preventDefault();
+    if (!groupForm.title.trim()) {
+      setStatus("Group title is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const data = await request("/api/groups", {
+        method: "POST",
+        body: {
+          title: groupForm.title,
+          description: groupForm.description,
+        },
+      });
+      setGroupForm(initialGroupForm);
+      await Promise.all([loadGroups(), loadMyGroups()]);
+      if (data.group?.id) {
+        await openGroup(data.group.id);
+      }
+      setStatus(data.message || "Group created.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRequestJoinGroup(groupID) {
+    setLoading(true);
+    try {
+      const data = await request("/api/groups/" + groupID + "/join-requests", { method: "POST" });
+      await loadGroups();
+      await loadGroupJoinRequests();
+      setStatus(data.message || "Join request sent.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleInviteToGroup(event) {
+    event.preventDefault();
+    if (!selectedGroup?.id) {
+      setStatus("Open a group first.");
+      return;
+    }
+    if (!groupInviteLogin.trim()) {
+      setStatus("Enter a username or email to invite.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const targetUser = await resolveUser(groupInviteLogin);
+      const data = await request("/api/groups/" + selectedGroup.id + "/invite", {
+        method: "POST",
+        body: { invited_user_id: targetUser.id },
+      });
+      setGroupInviteLogin("");
+      setStatus(data.message || "Group invitation sent.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleGroupInvitationDecision(invitationID, action) {
+    setLoading(true);
+    try {
+      const data = await request("/api/group-invitations/" + invitationID + "/" + action, { method: "POST" });
+      await Promise.all([loadGroupInvitations(), loadGroups(), loadMyGroups()]);
+      if (selectedGroup?.id) {
+        await openGroup(selectedGroup.id);
+      }
+      setStatus(data.message || "Invitation updated.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleGroupJoinRequestDecision(requestID, action) {
+    setLoading(true);
+    try {
+      const data = await request("/api/group-join-requests/" + requestID + "/" + action, { method: "POST" });
+      await Promise.all([loadGroupJoinRequests(), loadGroups(), loadMyGroups()]);
+      if (selectedGroup?.id) {
+        await openGroup(selectedGroup.id);
+      }
+      setStatus(data.message || "Join request updated.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateGroupEvent(event) {
+    event.preventDefault();
+    if (!selectedGroup?.id) {
+      setStatus("Open a group first.");
+      return;
+    }
+    if (!groupEventForm.title.trim() || !groupEventForm.event_time.trim()) {
+      setStatus("Event title and time are required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const data = await request("/api/groups/" + selectedGroup.id + "/events", {
+        method: "POST",
+        body: groupEventForm,
+      });
+      setGroupEventForm(initialGroupEventForm);
+      await openGroup(selectedGroup.id);
+      setStatus(data.message || "Group event created.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateGroupPost(event) {
+    event.preventDefault();
+    if (!selectedGroup?.id) {
+      setStatus("Open a group first.");
+      return;
+    }
+    if (!groupPostForm.content.trim() && !groupPostForm.image_file) {
+      setStatus("Group post content or image is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append("content", groupPostForm.content.trim());
+      if (groupPostForm.image_file) {
+        formData.append("image", groupPostForm.image_file);
+      }
+      const data = await request("/api/groups/" + selectedGroup.id + "/posts", {
+        method: "POST",
+        body: formData,
+      });
+      if (data.post) {
+        setSelectedGroupPosts((prev) => [data.post, ...prev]);
+      } else {
+        await loadGroupPosts(selectedGroup.id);
+      }
+      setGroupPostForm(initialGroupPostForm);
+      setStatus("Group post created.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteGroupPost(postID) {
+    setLoading(true);
+    try {
+      await request("/api/group-posts/" + postID, { method: "DELETE" });
+      setSelectedGroupPosts((prev) => prev.filter((post) => Number(post.id) !== Number(postID)));
+      setStatus("Group post deleted.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function toggleGroupPostComments(postID) {
+    const isOpen = Boolean(groupPostOpenComments[postID]);
+    if (isOpen) {
+      setGroupPostOpenComments((prev) => ({ ...prev, [postID]: false }));
+      return;
+    }
+    setGroupPostOpenComments((prev) => ({ ...prev, [postID]: true }));
+    if (!groupPostCommentsByPost[postID]) {
+      await loadGroupPostComments(postID, { silent: true });
+    }
+  }
+
+  async function handleCreateGroupPostComment(postID, event) {
+    event.preventDefault();
+    const draft = groupPostCommentDrafts[postID] || { content: "", image_file: null };
+    if (!draft.content.trim() && !draft.image_file) {
+      setStatus("Comment content or image is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append("content", draft.content.trim());
+      if (draft.image_file) {
+        formData.append("image", draft.image_file);
+      }
+      const data = await request("/api/group-posts/" + postID + "/comments", {
+        method: "POST",
+        body: formData,
+      });
+      if (data.comment) {
+        setGroupPostCommentsByPost((prev) => ({ ...prev, [postID]: [...(prev[postID] || []), data.comment] }));
+      }
+      setGroupPostCommentDrafts((prev) => ({ ...prev, [postID]: { content: "", image_file: null } }));
+      setGroupPostOpenComments((prev) => ({ ...prev, [postID]: true }));
+      setStatus("Group post comment created.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleEventResponse(eventID, response) {
+    setLoading(true);
+    try {
+      const data = await request("/api/group-events/" + eventID + "/respond", {
+        method: "POST",
+        body: { response },
+      });
+      if (selectedGroup?.id) {
+        await openGroup(selectedGroup.id);
+      }
+      setStatus(data.message || "Event response saved.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSendGroupMessage(event) {
+    event.preventDefault();
+    if (!selectedGroup?.id) {
+      setStatus("Open a group first.");
+      return;
+    }
+    if (!groupChatForm.content.trim()) {
+      setStatus("Write a group message before sending.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const data = await request("/api/groups/" + selectedGroup.id + "/messages", {
+        method: "POST",
+        body: { content: groupChatForm.content },
+      });
+      if (data.message) {
+        setGroupMessages((prev) => [...prev, data.message]);
+      }
+      setGroupChatForm(initialGroupChatForm);
+      setStatus("Group message sent.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function updateGroupFormField(event) {
+    const { name, value } = event.target;
+    setGroupForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
+
+  function updateGroupEventField(event) {
+    const { name, value } = event.target;
+    setGroupEventForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
+
+  function updateGroupPostField(event) {
+    const { name, value, files, type } = event.target;
+    setGroupPostForm((prev) => ({
+      ...prev,
+      [name]: type === "file" ? files?.[0] || null : value,
+    }));
+  }
+
+  function updateGroupPostCommentDraft(postID, event) {
+    const { name, value, files, type } = event.target;
+    setGroupPostCommentDrafts((prev) => ({
+      ...prev,
+      [postID]: {
+        ...(prev[postID] || { content: "", image_file: null }),
+        [name]: type === "file" ? files?.[0] || null : value,
+      },
+    }));
+  }
+
+  function updateGroupChatField(event) {
+    const { name, value } = event.target;
+    setGroupChatForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
+
   function updateRegisterField(event) {
     const { name, value, type, checked } = event.target;
     setRegisterForm((prev) => ({
@@ -877,7 +1402,7 @@ export default function App() {
       <main className="auth-shell">
         <section className="auth-card loading-card">
           <p className="eyebrow">Social Network</p>
-          <h1>Loading your session</h1>
+          <h1>Syncing your space</h1>
           <p>{status}</p>
         </section>
       </main>
@@ -911,8 +1436,23 @@ export default function App() {
             >
               Profile
             </button>
+            <button
+              className={path === "/groups" ? "top-nav-item active" : "top-nav-item"}
+              type="button"
+              onClick={() => navigate("/groups")}
+            >
+              Groups
+            </button>
+            <button
+              className={path === "/notifications" ? "top-nav-item active nav-with-count" : "top-nav-item nav-with-count"}
+              type="button"
+              onClick={() => navigate("/notifications")}
+            >
+              Notifications
+              {unreadNotifications > 0 ? <span className="nav-count">{unreadNotifications}</span> : null}
+            </button>
             <button className="top-nav-item" type="button" onClick={handleRefreshMe}>
-              Check Session
+              Sync
             </button>
           </nav>
           <div className="header-profile">
@@ -929,10 +1469,10 @@ export default function App() {
         <>
           <section className="auth-hero">
             <p className="eyebrow">Student Social Network</p>
-            <h1>Test auth like a real app.</h1>
+            <h1>A sharper home for every part of the project.</h1>
             <p>
-              Register, log in, and keep your session with cookies while the Go backend handles
-              the important work.
+              Move between feed, profile, groups, notifications, and chat in one calmer interface
+              while the Go backend keeps sessions, privacy, and data in sync.
             </p>
           </section>
 
@@ -989,6 +1529,66 @@ export default function App() {
           onRefreshMyPosts={handleRefreshMyPosts}
           onDeletePost={handleDeletePost}
         />
+      ) : path === "/groups" ? (
+        <GroupsPage
+          currentUser={currentUser}
+          status={status}
+          groups={groups}
+          myGroups={myGroups}
+          groupInvitations={groupInvitations}
+          groupJoinRequests={groupJoinRequests}
+          selectedGroup={selectedGroup}
+          selectedGroupMembers={selectedGroupMembers}
+          selectedGroupEvents={selectedGroupEvents}
+          selectedGroupPosts={selectedGroupPosts}
+          groupPostCommentsByPost={groupPostCommentsByPost}
+          groupPostOpenComments={groupPostOpenComments}
+          groupPostCommentDrafts={groupPostCommentDrafts}
+          groupPostCommentLoading={groupPostCommentLoading}
+          groupMessages={groupMessages}
+          groupForm={groupForm}
+          groupEventForm={groupEventForm}
+          groupPostForm={groupPostForm}
+          groupChatForm={groupChatForm}
+          groupInviteLogin={groupInviteLogin}
+          loading={loading}
+          onGroupFormChange={updateGroupFormField}
+          onGroupEventChange={updateGroupEventField}
+          onGroupPostChange={updateGroupPostField}
+          onGroupPostCommentDraftChange={updateGroupPostCommentDraft}
+          onGroupChatChange={updateGroupChatField}
+          onGroupInviteLoginChange={setGroupInviteLogin}
+          onCreateGroup={handleCreateGroup}
+          onOpenGroup={openGroup}
+          onRefreshGroups={loadGroups}
+          onRefreshMyGroups={loadMyGroups}
+          onRequestJoin={handleRequestJoinGroup}
+          onInviteUser={handleInviteToGroup}
+          onRefreshInvitations={loadGroupInvitations}
+          onInvitationDecision={handleGroupInvitationDecision}
+          onRefreshJoinRequests={loadGroupJoinRequests}
+          onJoinRequestDecision={handleGroupJoinRequestDecision}
+          onCreateEvent={handleCreateGroupEvent}
+          onCreateGroupPost={handleCreateGroupPost}
+          onDeleteGroupPost={handleDeleteGroupPost}
+          onToggleGroupPostComments={toggleGroupPostComments}
+          onCreateGroupPostComment={handleCreateGroupPostComment}
+          onRefreshGroupPosts={() => selectedGroup?.id ? loadGroupPosts(selectedGroup.id) : Promise.resolve()}
+          onRespondEvent={handleEventResponse}
+          onRefreshGroupChat={() => selectedGroup?.id ? loadGroupMessages(selectedGroup.id) : Promise.resolve()}
+          onSendGroupChat={handleSendGroupMessage}
+        />
+      ) : path === "/notifications" ? (
+        <NotificationsPage
+          currentUser={currentUser}
+          status={status}
+          notifications={notifications}
+          unreadNotifications={unreadNotifications}
+          loading={loading}
+          onRefreshNotifications={loadNotifications}
+          onMarkRead={handleMarkNotificationRead}
+          onMarkAllRead={handleMarkAllNotificationsRead}
+        />
       ) : (
         <HomePage
           currentUser={currentUser}
@@ -1035,6 +1635,106 @@ export default function App() {
   );
 }
 
+function NotificationsPage({
+  currentUser,
+  status,
+  notifications,
+  unreadNotifications,
+  loading,
+  onRefreshNotifications,
+  onMarkRead,
+  onMarkAllRead,
+}) {
+  return (
+    <section className="social-layout">
+      <aside className="left-rail">
+        <ProfileCard user={currentUser} />
+        <article className="side-card">
+          <h3>Unread</h3>
+          <div className="stats-grid">
+            <span>
+              <strong>{unreadNotifications}</strong>
+              New notifications
+            </span>
+          </div>
+        </article>
+      </aside>
+
+      <section className="feed-column">
+        <PageHero
+          eyebrow="Inbox"
+          title="Notifications"
+          subtitle="Follow requests, invitations, join approvals, and event activity stay here so nothing gets missed."
+          stats={[
+            { label: "Unread now", value: unreadNotifications },
+            { label: "Total items", value: notifications.length },
+          ]}
+        />
+        <StatusPill status={status} />
+        <article className="side-card">
+          <div className="feed-header">
+            <div>
+              <p className="eyebrow">Activity</p>
+              <h2>Notifications</h2>
+            </div>
+            <div className="button-row">
+              <button className="ghost-button" type="button" onClick={onRefreshNotifications} disabled={loading}>
+                Refresh
+              </button>
+              <button type="button" onClick={onMarkAllRead} disabled={loading || notifications.length === 0}>
+                Mark all read
+              </button>
+            </div>
+          </div>
+
+          <div className="notification-stack">
+            {notifications.length === 0 ? (
+              <p className="muted">No notifications yet. Try a private follow request, group invite, join request, or group event.</p>
+            ) : (
+              notifications.map((notification) => (
+                <article
+                  className={notification.is_read ? "notification-card" : "notification-card unread"}
+                  key={notification.id}
+                >
+                  <div className="card-title-row">
+                    <div>
+                      <h3>{notification.title}</h3>
+                      <p>{notification.message}</p>
+                    </div>
+                    {!notification.is_read ? <span className="unread-dot" /> : null}
+                  </div>
+                  <div className="notification-meta">
+                    <span>{notification.actor_name || "System"}</span>
+                    <span>{notification.created_at}</span>
+                    <span>{notification.type}</span>
+                  </div>
+                  {!notification.is_read ? (
+                    <button className="ghost-button" type="button" onClick={() => onMarkRead(notification.id)} disabled={loading}>
+                      Mark as read
+                    </button>
+                  ) : null}
+                </article>
+              ))
+            )}
+          </div>
+        </article>
+      </section>
+
+      <aside className="right-rail">
+        <article className="side-card">
+          <h3>What appears here</h3>
+          <ul className="plain-list">
+            <li>Private follow requests</li>
+            <li>Group invitations</li>
+            <li>Group join requests sent to creators</li>
+            <li>New group events for members</li>
+          </ul>
+        </article>
+      </aside>
+    </section>
+  );
+}
+
 function ProfilePage({
   currentUser,
   myProfile,
@@ -1057,9 +1757,19 @@ function ProfilePage({
       </aside>
 
       <section className="feed-column">
+        <PageHero
+          eyebrow="Profile"
+          title={displayName(currentUser)}
+          subtitle={currentUser.about_me || "Your profile is the public face of your account across feed, follow flow, and groups."}
+          stats={[
+            { label: "Posts", value: myPosts.length },
+            { label: "Followers", value: myFollowers.length },
+            { label: "Following", value: myFollowing.length },
+          ]}
+        />
         <article className="side-card">
           <div className="feed-header">
-            <h2>Profile Details</h2>
+            <h2>Profile details</h2>
             <button className="ghost-button" type="button" onClick={() => setIsEditOpen(true)}>
               Edit Profile
             </button>
@@ -1195,6 +1905,422 @@ function ProfilePage({
         </div>
       </aside>
     </section>
+  );
+}
+
+function GroupsPage({
+  currentUser,
+  status,
+  groups,
+  myGroups,
+  groupInvitations,
+  groupJoinRequests,
+  selectedGroup,
+  selectedGroupMembers,
+  selectedGroupEvents,
+  selectedGroupPosts,
+  groupPostCommentsByPost,
+  groupPostOpenComments,
+  groupPostCommentDrafts,
+  groupPostCommentLoading,
+  groupMessages,
+  groupForm,
+  groupEventForm,
+  groupPostForm,
+  groupChatForm,
+  groupInviteLogin,
+  loading,
+  onGroupFormChange,
+  onGroupEventChange,
+  onGroupPostChange,
+  onGroupPostCommentDraftChange,
+  onGroupChatChange,
+  onGroupInviteLoginChange,
+  onCreateGroup,
+  onOpenGroup,
+  onRefreshGroups,
+  onRefreshMyGroups,
+  onRequestJoin,
+  onInviteUser,
+  onRefreshInvitations,
+  onInvitationDecision,
+  onRefreshJoinRequests,
+  onJoinRequestDecision,
+  onCreateEvent,
+  onCreateGroupPost,
+  onDeleteGroupPost,
+  onToggleGroupPostComments,
+  onCreateGroupPostComment,
+  onRefreshGroupPosts,
+  onRespondEvent,
+  onRefreshGroupChat,
+  onSendGroupChat,
+}) {
+  const relevantJoinRequests = selectedGroup
+    ? groupJoinRequests.filter((request) => Number(request.group_id) === Number(selectedGroup.id))
+    : [];
+
+  return (
+    <section className="social-layout">
+      <aside className="left-rail">
+        <ProfileCard user={currentUser} />
+        <article className="side-card">
+          <div className="feed-header">
+            <div>
+              <p className="eyebrow">Groups</p>
+              <h2>My Groups</h2>
+            </div>
+            <button className="ghost-button" type="button" onClick={onRefreshMyGroups} disabled={loading}>
+              Refresh
+            </button>
+          </div>
+          <div className="mini-list">
+            {myGroups.length === 0 ? (
+              <p className="muted">You are not in any groups yet.</p>
+            ) : (
+              myGroups.map((group) => (
+                <button key={group.id} className="group-list-item" type="button" onClick={() => onOpenGroup(group.id)}>
+                  <strong>{group.title}</strong>
+                  <span>{group.member_count} members</span>
+                </button>
+              ))
+            )}
+          </div>
+        </article>
+      </aside>
+
+      <section className="feed-column">
+        <PageHero
+          eyebrow="Groups"
+          title={selectedGroup ? selectedGroup.title : "Build your circles"}
+          subtitle={selectedGroup ? (selectedGroup.description || "Coordinate posts, events, and live chat in one shared room.") : "Create groups, manage invites, and open focused spaces for members."}
+          stats={[
+            { label: "Joined", value: myGroups.length },
+            { label: "Invites", value: groupInvitations.length },
+            { label: "Open requests", value: groupJoinRequests.length },
+          ]}
+        />
+        <StatusPill status={status} />
+        <article className="composer-card">
+          <div className="feed-header">
+            <div>
+              <p className="eyebrow">Create</p>
+              <h2>New Group</h2>
+            </div>
+          </div>
+          <form className="tool-form" onSubmit={onCreateGroup}>
+            <input name="title" value={groupForm.title} onChange={onGroupFormChange} placeholder="Group title" />
+            <textarea name="description" value={groupForm.description} onChange={onGroupFormChange} rows="3" placeholder="What is this group about?" />
+            <button type="submit" disabled={loading}>Create group</button>
+          </form>
+        </article>
+
+        <article className="side-card">
+          <div className="feed-header">
+            <div>
+              <p className="eyebrow">Browse</p>
+              <h2>Discover groups</h2>
+            </div>
+            <button className="ghost-button" type="button" onClick={onRefreshGroups} disabled={loading}>
+              Refresh
+            </button>
+          </div>
+          <div className="group-grid">
+            {groups.length === 0 ? (
+              <p className="muted">No groups yet.</p>
+            ) : (
+              groups.map((group) => (
+                <article className="group-card" key={group.id}>
+                  <div className="card-title-row">
+                    <h3>{group.title}</h3>
+                    <span className="group-badge">{group.member_count} members</span>
+                  </div>
+                  <p>{group.description || "No description yet."}</p>
+                  <div className="button-row">
+                    <button type="button" onClick={() => onOpenGroup(group.id)} disabled={loading}>Open</button>
+                    {!group.is_member ? (
+                      <button className="ghost-button" type="button" onClick={() => onRequestJoin(group.id)} disabled={loading}>
+                        Request Join
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+        </article>
+
+        {selectedGroup ? (
+          <article className="side-card">
+            <div className="feed-header">
+              <div>
+                <p className="eyebrow">Selected Group</p>
+                <h2>{selectedGroup.title}</h2>
+              </div>
+              <span className="group-badge">{selectedGroup.member_count} members</span>
+            </div>
+            <p>{selectedGroup.description || "No description yet."}</p>
+
+            <section className="group-section">
+              <h3>Members</h3>
+              <div className="mini-list">
+                {selectedGroupMembers.length === 0 ? (
+                  <p className="muted">No members loaded.</p>
+                ) : (
+                  selectedGroupMembers.map((member) => (
+                    <div className="mini-user" key={String(member.group_id) + "-" + String(member.user_id)}>
+                      <span className="avatar tiny">{String(member.first_name?.[0] || "U").toUpperCase()}</span>
+                      <span>{member.display_name}</span>
+                      <span className="muted">{member.role}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+
+            {selectedGroup.is_member ? (
+              <section className="group-section">
+                <h3>Invite someone</h3>
+                <form className="tool-form" onSubmit={onInviteUser}>
+                  <input value={groupInviteLogin} onChange={(event) => onGroupInviteLoginChange(event.target.value)} placeholder="Username or email" />
+                  <button type="submit" disabled={loading}>Send invite</button>
+                </form>
+              </section>
+            ) : null}
+
+            {selectedGroup.is_member ? (
+              <section className="group-section">
+                <div className="feed-header">
+                  <h3>Group posts</h3>
+                  <button className="ghost-button" type="button" onClick={onRefreshGroupPosts} disabled={loading}>Refresh</button>
+                </div>
+                <form className="tool-form" onSubmit={onCreateGroupPost}>
+                  <textarea name="content" value={groupPostForm.content} onChange={onGroupPostChange} rows="3" placeholder="Share something with the group" />
+                  <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onGroupPostChange} />
+                  <button type="submit" disabled={loading}>Create group post</button>
+                </form>
+                <div className="feed-list">
+                  {selectedGroupPosts.length === 0 ? (
+                    <p className="muted">No group posts yet.</p>
+                  ) : (
+                    selectedGroupPosts.map((post) => (
+                      <article className="post-card" key={post.id}>
+                        <header className="post-header">
+                          <span className="avatar small">{String((post.author_name || "U")[0] || "U").toUpperCase()}</span>
+                          <div>
+                            <strong>{post.author_name || ("User #" + post.user_id)}</strong>
+                            <p>{post.created_at}</p>
+                          </div>
+                        </header>
+                        <p className="post-content">{post.content}</p>
+                        {post.image_url ? <img className="post-image" src={post.image_url} alt="" /> : null}
+                        <footer className="post-footer post-actions">
+                          <div className="button-row">
+                            <span>Group Post #{post.id}</span>
+                            <button className="ghost-button" type="button" onClick={() => onToggleGroupPostComments(post.id)} disabled={Boolean(groupPostCommentLoading[post.id])}>
+                              {groupPostOpenComments[post.id] ? "Hide comments" : "Comments"}
+                            </button>
+                            {groupPostCommentLoading[post.id] ? <span className="muted">Loading...</span> : null}
+                          </div>
+                          {Number(post.user_id) === Number(currentUser.id) ? (
+                            <button className="text-button danger" type="button" onClick={() => onDeleteGroupPost(post.id)} disabled={loading}>Delete</button>
+                          ) : null}
+                        </footer>
+                        {groupPostOpenComments[post.id] ? (
+                          <section className="post-comments">
+                            <div className="comment-list">
+                              {(groupPostCommentsByPost[post.id] || []).length === 0 ? (
+                                <p className="muted">No comments yet. Be the first to reply.</p>
+                              ) : (
+                                (groupPostCommentsByPost[post.id] || []).map((comment) => (
+                                  <div className="comment-card" key={comment.id}>
+                                    <strong>{comment.author_name || ("User #" + comment.user_id)}</strong>
+                                    <p>{comment.content || "Image comment"}</p>
+                                    {comment.image_url ? <img className="post-image" src={comment.image_url} alt="" /> : null}
+                                    <span>{comment.created_at}</span>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                            <form className="comment-form-inline" onSubmit={(event) => onCreateGroupPostComment(post.id, event)}>
+                              <textarea name="content" value={(groupPostCommentDrafts[post.id] || { content: "", image_file: null }).content} onChange={(event) => onGroupPostCommentDraftChange(post.id, event)} rows="3" placeholder="Write a comment" />
+                              <div className="comment-form-actions">
+                                <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={(event) => onGroupPostCommentDraftChange(post.id, event)} />
+                                <button type="submit" disabled={loading}>Add comment</button>
+                              </div>
+                              {(groupPostCommentDrafts[post.id] || { image_file: null }).image_file ? <p className="inline-note">Attached: {(groupPostCommentDrafts[post.id] || { image_file: null }).image_file.name}</p> : null}
+                            </form>
+                          </section>
+                        ) : null}
+                      </article>
+                    ))
+                  )}
+                </div>
+              </section>
+            ) : null}
+
+            {selectedGroup.is_member ? (
+              <section className="group-section">
+                <h3>Events</h3>
+                <form className="tool-form" onSubmit={onCreateEvent}>
+                  <input name="title" value={groupEventForm.title} onChange={onGroupEventChange} placeholder="Event title" />
+                  <textarea name="description" value={groupEventForm.description} onChange={onGroupEventChange} rows="2" placeholder="Event description" />
+                  <input name="event_time" type="datetime-local" value={groupEventForm.event_time} onChange={onGroupEventChange} />
+                  <button type="submit" disabled={loading}>Create event</button>
+                </form>
+                <div className="event-list">
+                  {selectedGroupEvents.length === 0 ? (
+                    <p className="muted">No events yet.</p>
+                  ) : (
+                    selectedGroupEvents.map((event) => (
+                      <article className="event-card" key={event.id}>
+                        <div className="card-title-row">
+                          <strong>{event.title}</strong>
+                          <span className="muted">{new Date(event.event_time).toLocaleString()}</span>
+                        </div>
+                        <p>{event.description || "No description."}</p>
+                        <div className="button-row">
+                          <button type="button" onClick={() => onRespondEvent(event.id, "going")} disabled={loading}>Going</button>
+                          <button className="ghost-button" type="button" onClick={() => onRespondEvent(event.id, "not_going")} disabled={loading}>Not going</button>
+                          {event.my_response ? <span className="event-response">You: {event.my_response}</span> : null}
+                        </div>
+                      </article>
+                    ))
+                  )}
+                </div>
+              </section>
+            ) : null}
+
+            {selectedGroup.is_member ? (
+              <section className="group-section">
+                <div className="feed-header">
+                  <h3>Group chat</h3>
+                  <button className="ghost-button" type="button" onClick={onRefreshGroupChat} disabled={loading}>Refresh</button>
+                </div>
+                <div className="chat-thread group-chat-thread">
+                  {groupMessages.length === 0 ? (
+                    <p className="muted">No group messages yet.</p>
+                  ) : (
+                    groupMessages.map((message) => (
+                      <div className="chat-message" key={message.id}>
+                        <strong>{message.sender_name || ("User #" + message.sender_id)}</strong>
+                        <p>{message.content}</p>
+                        <span>{message.created_at}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <form className="tool-form" onSubmit={onSendGroupChat}>
+                  <textarea
+                    name="content"
+                    value={groupChatForm.content}
+                    onChange={onGroupChatChange}
+                    rows="3"
+                    placeholder="Send a message to the whole group"
+                  />
+                  <button type="submit" disabled={loading}>Send group message</button>
+                </form>
+              </section>
+            ) : null}
+
+            {selectedGroup.is_creator ? (
+              <section className="group-section">
+                <h3>Join Requests</h3>
+                {relevantJoinRequests.length === 0 ? (
+                  <p className="muted">No pending join requests for this group.</p>
+                ) : (
+                  <div className="request-list">
+                    {relevantJoinRequests.map((request) => (
+                      <div className="mini-request" key={request.id}>
+                        <p>{request.requester_name} wants to join.</p>
+                        <div className="button-row">
+                          <button type="button" onClick={() => onJoinRequestDecision(request.id, "accept")} disabled={loading}>Accept</button>
+                          <button className="ghost-button" type="button" onClick={() => onJoinRequestDecision(request.id, "reject")} disabled={loading}>Reject</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : null}
+          </article>
+        ) : null}
+      </section>
+
+      <aside className="right-rail">
+        <article className="side-card">
+          <div className="feed-header">
+            <div>
+              <p className="eyebrow">Invitations</p>
+              <h2>My Group Invites</h2>
+            </div>
+            <button className="ghost-button" type="button" onClick={onRefreshInvitations} disabled={loading}>Refresh</button>
+          </div>
+          {groupInvitations.length === 0 ? (
+            <p className="muted">No pending invitations.</p>
+          ) : (
+            <div className="request-list">
+              {groupInvitations.map((invitation) => (
+                <div className="mini-request" key={invitation.id}>
+                  <p>{invitation.inviter_name} invited you to {invitation.group_title}.</p>
+                  <div className="button-row">
+                    <button type="button" onClick={() => onInvitationDecision(invitation.id, "accept")} disabled={loading}>Accept</button>
+                    <button className="ghost-button" type="button" onClick={() => onInvitationDecision(invitation.id, "reject")} disabled={loading}>Reject</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+
+        <article className="side-card">
+          <div className="feed-header">
+            <div>
+              <p className="eyebrow">Owner Tools</p>
+              <h2>All Join Requests</h2>
+            </div>
+            <button className="ghost-button" type="button" onClick={onRefreshJoinRequests} disabled={loading}>Refresh</button>
+          </div>
+          {groupJoinRequests.length === 0 ? (
+            <p className="muted">No pending requests across your groups.</p>
+          ) : (
+            <div className="request-list">
+              {groupJoinRequests.map((request) => (
+                <div className="mini-request" key={request.id}>
+                  <p>{request.requester_name} wants to join {request.group_title}.</p>
+                  <div className="button-row">
+                    <button type="button" onClick={() => onJoinRequestDecision(request.id, "accept")} disabled={loading}>Accept</button>
+                    <button className="ghost-button" type="button" onClick={() => onJoinRequestDecision(request.id, "reject")} disabled={loading}>Reject</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+      </aside>
+    </section>
+  );
+}
+
+function PageHero({ eyebrow, title, subtitle, stats = [] }) {
+  return (
+    <article className="page-hero">
+      <div className="page-hero-copy">
+        <p className="eyebrow">{eyebrow}</p>
+        <h1>{title}</h1>
+        <p>{subtitle}</p>
+      </div>
+      {stats.length ? (
+        <div className="page-hero-stats">
+          {stats.map((item) => (
+            <div className="page-hero-stat" key={item.label}>
+              <strong>{item.value}</strong>
+              <span>{item.label}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </article>
   );
 }
 
@@ -1380,7 +2506,7 @@ function HomePage({
       <aside className="left-rail">
         <ProfileCard user={currentUser} />
         <div className="side-card">
-          <h3>Quick Stats</h3>
+          <h3>At a glance</h3>
           <div className="stats-grid">
             <span>
               <strong>{myFollowers.length}</strong>
@@ -1395,6 +2521,16 @@ function HomePage({
       </aside>
 
       <section className="feed-column">
+        <PageHero
+          eyebrow="Home"
+          title={`Good to see you, ${currentUser.first_name}.`}
+          subtitle="Your feed, follow activity, private messages, groups, and comments now live in one shared dashboard."
+          stats={[
+            { label: "Followers", value: myFollowers.length },
+            { label: "Following", value: myFollowing.length },
+            { label: "Feed posts", value: feed.length },
+          ]}
+        />
         <StatusPill status={status} />
         <PostComposer
           user={currentUser}
@@ -1406,7 +2542,7 @@ function HomePage({
         <div className="feed-header">
           <div>
             <p className="eyebrow">Timeline</p>
-            <h2>Latest posts</h2>
+            <h2>Community feed</h2>
           </div>
           <button className="ghost-button" onClick={onLoadFeed} disabled={loading} type="button">
             Refresh Feed
@@ -1669,7 +2805,7 @@ function FollowPanel({
   return (
     <div className="tools-stack">
       <article className="side-card">
-        <h3>Follow someone</h3>
+        <h3>Follow by username</h3>
         <form className="tool-form" onSubmit={onSendFollow}>
           <input
             value={followTargetLogin}
@@ -1723,7 +2859,7 @@ function FollowPanel({
       </article>
 
       <article className="side-card">
-        <h3>Inspect network</h3>
+        <h3>Search connections</h3>
         <form className="tool-form" onSubmit={onLoadFollowers}>
           <input
             value={inspectUserLogin}
@@ -1750,7 +2886,7 @@ function FollowPanel({
 
       <article className="side-card">
         <div className="card-title-row">
-          <h3>Private chat</h3>
+          <h3>Inbox</h3>
           <span className={isChatConnected ? "chat-badge online" : "chat-badge offline"}>
             {isChatConnected ? "Live" : "Offline"}
           </span>
@@ -1820,6 +2956,8 @@ function MiniUserList({ title, users, onSelectUser, actionLabel = "Open" }) {
     </div>
   );
 }
+
+
 
 
 
