@@ -10,6 +10,7 @@ import (
 
 	"social-network/backend/auth"
 	"social-network/backend/follow"
+	"social-network/backend/groups"
 	"social-network/backend/users"
 	ws "social-network/backend/websocket"
 )
@@ -17,6 +18,7 @@ import (
 type Handler struct {
 	Messages *Repository
 	Follows  *follow.Repository
+	Groups   *groups.Repository
 	Users    *users.Repository
 	Hub      *ws.Hub
 }
@@ -25,10 +27,11 @@ type sendMessageRequest struct {
 	Content string `json:"content"`
 }
 
-func NewHandler(messages *Repository, follows *follow.Repository, userRepo *users.Repository, hub *ws.Hub) *Handler {
+func NewHandler(messages *Repository, follows *follow.Repository, userRepo *users.Repository, groupRepo *groups.Repository, hub *ws.Hub) *Handler {
 	return &Handler{
 		Messages: messages,
 		Follows:  follows,
+		Groups:   groupRepo,
 		Users:    userRepo,
 		Hub:      hub,
 	}
@@ -41,7 +44,7 @@ func (h *Handler) GetPrivateMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetUserID, err := extractTargetUserID(r.URL.Path)
+	targetUserID, err := extractRouteID(r)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid user id")
 		return
@@ -70,7 +73,7 @@ func (h *Handler) SendPrivateMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetUserID, err := extractTargetUserID(r.URL.Path)
+	targetUserID, err := extractRouteID(r)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid user id")
 		return
@@ -106,6 +109,78 @@ func (h *Handler) SendPrivateMessage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) GetGroupMessages(w http.ResponseWriter, r *http.Request) {
+	currentUserID, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	groupID, err := extractRouteID(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+
+	if err := h.ensureGroupMessageAllowed(currentUserID, groupID); err != nil {
+		handleChatError(w, err)
+		return
+	}
+
+	messages, err := h.Messages.ListGroupMessages(groupID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to load group messages")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"messages": messages,
+	})
+}
+
+func (h *Handler) SendGroupMessage(w http.ResponseWriter, r *http.Request) {
+	currentUserID, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	groupID, err := extractRouteID(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid group id")
+		return
+	}
+
+	if err := h.ensureGroupMessageAllowed(currentUserID, groupID); err != nil {
+		handleChatError(w, err)
+		return
+	}
+
+	var req sendMessageRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+
+	req.Content = strings.TrimSpace(req.Content)
+	if req.Content == "" {
+		writeJSONError(w, http.StatusBadRequest, "message content is required")
+		return
+	}
+
+	message, err := h.Messages.CreateGroupMessage(groupID, currentUserID, req.Content)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to send group message")
+		return
+	}
+
+	h.Hub.SendGroupMessage(groupID, currentUserID, message)
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"message": message,
+	})
+}
+
 func (h *Handler) ensureMessageAllowed(currentUserID, targetUserID int64) error {
 	if currentUserID == targetUserID {
 		return errors.New("you cannot message yourself")
@@ -129,26 +204,46 @@ func (h *Handler) ensureMessageAllowed(currentUserID, targetUserID int64) error 
 	return nil
 }
 
+func (h *Handler) ensureGroupMessageAllowed(currentUserID, groupID int64) error {
+	exists, err := h.Groups.GroupExists(groupID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errGroupNotFound
+	}
+
+	isMember, err := h.Groups.IsMember(groupID, currentUserID)
+	if err != nil {
+		return err
+	}
+	if !isMember {
+		return errGroupMembershipRequired
+	}
+
+	return nil
+}
+
 var (
-	errFollowRequired = errors.New("only followers can message this user")
-	errUserNotFound   = errors.New("user not found")
+	errFollowRequired          = errors.New("only followers can message this user")
+	errUserNotFound            = errors.New("user not found")
+	errGroupNotFound           = errors.New("group not found")
+	errGroupMembershipRequired = errors.New("only group members can access this chat")
 )
 
 func handleChatError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, errFollowRequired):
+	case errors.Is(err, errFollowRequired), errors.Is(err, errGroupMembershipRequired):
 		writeJSONError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, errUserNotFound):
+	case errors.Is(err, errUserNotFound), errors.Is(err, errGroupNotFound):
 		writeJSONError(w, http.StatusNotFound, err.Error())
 	default:
 		writeJSONError(w, http.StatusInternalServerError, "failed to process chat request")
 	}
 }
 
-func extractTargetUserID(path string) (int64, error) {
-	id := strings.TrimPrefix(path, "/messages/private/")
-	id = strings.Split(id, "/")[0]
-	return strconv.ParseInt(id, 10, 64)
+func extractRouteID(r *http.Request) (int64, error) {
+	return strconv.ParseInt(r.PathValue("id"), 10, 64)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

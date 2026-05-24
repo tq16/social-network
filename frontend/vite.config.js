@@ -14,6 +14,7 @@ export default defineConfig({
       "/posts": { target: "http://localhost:8080", changeOrigin: true },
       "/feed": { target: "http://localhost:8080", changeOrigin: true },
       "/uploads": { target: "http://localhost:8080", changeOrigin: true },
+      "/notifications": { target: "http://localhost:8080", changeOrigin: true },
       "/profile/me": { target: "http://localhost:8080", changeOrigin: true },
       "/profile/me/privacy": { target: "http://localhost:8080", changeOrigin: true },
       "/profiles": { target: "http://localhost:8080", changeOrigin: true },

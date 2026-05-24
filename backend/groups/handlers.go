@@ -10,16 +10,18 @@ import (
 	"time"
 
 	"social-network/backend/auth"
+	"social-network/backend/notifications"
 	"social-network/backend/users"
 )
 
 type Handler struct {
-	Groups *Repository
-	Users  *users.Repository
+	Groups        *Repository
+	Users         *users.Repository
+	Notifications *notifications.Repository
 }
 
-func NewHandler(groupRepo *Repository, userRepo *users.Repository) *Handler {
-	return &Handler{Groups: groupRepo, Users: userRepo}
+func NewHandler(groupRepo *Repository, userRepo *users.Repository, notificationRepo *notifications.Repository) *Handler {
+	return &Handler{Groups: groupRepo, Users: userRepo, Notifications: notificationRepo}
 }
 
 func (h *Handler) ListGroups(w http.ResponseWriter, r *http.Request) {
@@ -186,6 +188,32 @@ func (h *Handler) InviteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.Notifications != nil {
+		group, err := h.Groups.GetGroup(userID, groupID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to load group")
+			return
+		}
+		inviter, err := h.Users.GetByID(userID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to load inviter")
+			return
+		}
+		actorID := inviter.ID
+		if err := h.Notifications.Create(notifications.CreateParams{
+			RecipientID: req.InvitedUserID,
+			ActorID:     &actorID,
+			Type:        "group_invitation",
+			Title:       "Group invitation",
+			Message:     actorDisplayName(inviter) + " invited you to join " + group.Title + ".",
+			EntityType:  "group",
+			EntityID:    group.ID,
+		}); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to create notification")
+			return
+		}
+	}
+
 	writeJSON(w, http.StatusCreated, map[string]any{"message": "group invitation sent"})
 }
 
@@ -249,6 +277,32 @@ func (h *Handler) CreateJoinRequest(w http.ResponseWriter, r *http.Request) {
 	if err := h.Groups.CreateJoinRequest(groupID, userID); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to create join request")
 		return
+	}
+
+	if h.Notifications != nil {
+		group, err := h.Groups.GetGroup(userID, groupID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to load group")
+			return
+		}
+		requester, err := h.Users.GetByID(userID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to load requester")
+			return
+		}
+		actorID := requester.ID
+		if err := h.Notifications.Create(notifications.CreateParams{
+			RecipientID: group.CreatorID,
+			ActorID:     &actorID,
+			Type:        "group_join_request",
+			Title:       "Group join request",
+			Message:     actorDisplayName(requester) + " requested to join " + group.Title + ".",
+			EntityType:  "group",
+			EntityID:    group.ID,
+		}); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to create notification")
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{"message": "join request sent"})
@@ -324,6 +378,43 @@ func (h *Handler) CreateEvent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to create event")
 		return
+	}
+
+	if h.Notifications != nil {
+		group, err := h.Groups.GetGroup(userID, groupID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to load group")
+			return
+		}
+		creator, err := h.Users.GetByID(userID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to load event creator")
+			return
+		}
+		members, err := h.Groups.ListMembers(groupID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to load group members")
+			return
+		}
+		recipientIDs := make([]int64, 0, len(members))
+		for _, member := range members {
+			if member.UserID != userID {
+				recipientIDs = append(recipientIDs, member.UserID)
+			}
+		}
+		actorID := creator.ID
+		if err := h.Notifications.CreateForMany(
+			recipientIDs,
+			&actorID,
+			"group_event",
+			"New group event",
+			actorDisplayName(creator)+" created a new event in "+group.Title+": "+event.Title+".",
+			"group_event",
+			event.ID,
+		); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to create notifications")
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -491,6 +582,17 @@ func (h *Handler) respondToJoinRequest(w http.ResponseWriter, r *http.Request, s
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"message": "join request " + status})
+}
+
+func actorDisplayName(user users.User) string {
+	if strings.TrimSpace(user.Nickname) != "" {
+		return user.Nickname
+	}
+	name := strings.TrimSpace(user.FirstName + " " + user.LastName)
+	if name != "" {
+		return name
+	}
+	return user.Email
 }
 
 func parseRouteID(r *http.Request, key string) (int64, error) {

@@ -92,3 +92,123 @@ func (r *Repository) ListBetweenUsers(userID, otherUserID int64) ([]*PrivateMess
 
 	return messages, nil
 }
+
+func (r *Repository) CreateGroupMessage(groupID, senderID int64, content string) (*GroupMessage, error) {
+	result, err := r.db.Exec(`
+		INSERT INTO group_messages (group_id, sender_id, content)
+		VALUES (?, ?, ?)
+	`, groupID, senderID, content)
+	if err != nil {
+		return nil, fmt.Errorf("create group message: %w", err)
+	}
+
+	messageID, err := result.LastInsertId()
+	if err != nil {
+		return nil, fmt.Errorf("get group message id: %w", err)
+	}
+
+	return r.GetGroupMessageByID(messageID)
+}
+
+func (r *Repository) GetGroupMessageByID(id int64) (*GroupMessage, error) {
+	message := &GroupMessage{}
+	var nickname, firstName, lastName, email string
+
+	err := r.db.QueryRow(`
+		SELECT
+			gm.id,
+			gm.group_id,
+			gm.sender_id,
+			COALESCE(u.nickname, ''),
+			u.first_name,
+			u.last_name,
+			u.email,
+			gm.content,
+			gm.created_at
+		FROM group_messages gm
+		JOIN users u ON u.id = gm.sender_id
+		WHERE gm.id = ?
+	`, id).Scan(
+		&message.ID,
+		&message.GroupID,
+		&message.SenderID,
+		&nickname,
+		&firstName,
+		&lastName,
+		&email,
+		&message.Content,
+		&message.CreatedAt,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get group message: %w", err)
+	}
+
+	message.SenderName = displayChatName(nickname, firstName, lastName, email)
+	return message, nil
+}
+
+func (r *Repository) ListGroupMessages(groupID int64) ([]*GroupMessage, error) {
+	rows, err := r.db.Query(`
+		SELECT
+			gm.id,
+			gm.group_id,
+			gm.sender_id,
+			COALESCE(u.nickname, ''),
+			u.first_name,
+			u.last_name,
+			u.email,
+			gm.content,
+			gm.created_at
+		FROM group_messages gm
+		JOIN users u ON u.id = gm.sender_id
+		WHERE gm.group_id = ?
+		ORDER BY gm.created_at ASC, gm.id ASC
+	`, groupID)
+	if err != nil {
+		return nil, fmt.Errorf("list group messages: %w", err)
+	}
+	defer rows.Close()
+
+	var messages []*GroupMessage
+	for rows.Next() {
+		message := &GroupMessage{}
+		var nickname, firstName, lastName, email string
+		if err := rows.Scan(
+			&message.ID,
+			&message.GroupID,
+			&message.SenderID,
+			&nickname,
+			&firstName,
+			&lastName,
+			&email,
+			&message.Content,
+			&message.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan group message: %w", err)
+		}
+		message.SenderName = displayChatName(nickname, firstName, lastName, email)
+		messages = append(messages, message)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate group messages: %w", err)
+	}
+	if messages == nil {
+		messages = []*GroupMessage{}
+	}
+
+	return messages, nil
+}
+
+func displayChatName(nickname, firstName, lastName, email string) string {
+	if nickname != "" {
+		return nickname
+	}
+	name := firstName + " " + lastName
+	if name != " " {
+		return name
+	}
+	return email
+}

@@ -708,3 +708,24 @@ func displayName(nickname, firstName, lastName, email string) string {
 func IsNotFound(err error) bool {
 	return errors.Is(err, sql.ErrNoRows)
 }
+
+func (r *Repository) ListMemberIDs(groupID int64) ([]int64, error) {
+	rows, err := r.DB.Query("SELECT user_id FROM group_members WHERE group_id = ?", groupID)
+	if err != nil {
+		return nil, fmt.Errorf("list group member ids: %w", err)
+	}
+	defer rows.Close()
+
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var userID int64
+		if err := rows.Scan(&userID); err != nil {
+			return nil, fmt.Errorf("scan group member id: %w", err)
+		}
+		ids = append(ids, userID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate group member ids: %w", err)
+	}
+	return ids, nil
+}

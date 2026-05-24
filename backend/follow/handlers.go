@@ -9,18 +9,21 @@ import (
 	"strings"
 
 	"social-network/backend/auth"
+	"social-network/backend/notifications"
 	"social-network/backend/users"
 )
 
 type Handler struct {
-	Follows *Repository
-	Users   *users.Repository
+	Follows       *Repository
+	Users         *users.Repository
+	Notifications *notifications.Repository
 }
 
-func NewHandler(followRepo *Repository, userRepo *users.Repository) *Handler {
+func NewHandler(followRepo *Repository, userRepo *users.Repository, notificationRepo *notifications.Repository) *Handler {
 	return &Handler{
-		Follows: followRepo,
-		Users:   userRepo,
+		Follows:       followRepo,
+		Users:         userRepo,
+		Notifications: notificationRepo,
 	}
 }
 
@@ -88,6 +91,28 @@ func (h *Handler) FollowUser(w http.ResponseWriter, r *http.Request) {
 	if err := h.Follows.CreateOrResetFollowRequest(currentUserID, targetUserID); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to create follow request")
 		return
+	}
+
+	if h.Notifications != nil {
+		requester, err := h.Users.GetByID(currentUserID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to load requester")
+			return
+		}
+
+		actorID := requester.ID
+		if err := h.Notifications.Create(notifications.CreateParams{
+			RecipientID: targetUserID,
+			ActorID:     &actorID,
+			Type:        "follow_request",
+			Title:       "New follow request",
+			Message:     actorDisplayName(requester) + " wants to follow you.",
+			EntityType:  "follow_request",
+			EntityID:    currentUserID,
+		}); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to create notification")
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -244,6 +269,17 @@ func (h *Handler) respondToFollowRequest(w http.ResponseWriter, r *http.Request,
 	writeJSON(w, http.StatusOK, map[string]any{
 		"message": "follow request " + status,
 	})
+}
+
+func actorDisplayName(user users.User) string {
+	if strings.TrimSpace(user.Nickname) != "" {
+		return user.Nickname
+	}
+	name := strings.TrimSpace(user.FirstName + " " + user.LastName)
+	if name != "" {
+		return name
+	}
+	return user.Email
 }
 
 func parseRouteID(r *http.Request, key string) (int64, error) {
