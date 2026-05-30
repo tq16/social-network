@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/mail"
 	"strings"
 	"time"
 
 	"social-network/backend/sessions"
+	"social-network/backend/uploads"
 	"social-network/backend/users"
 	ws "social-network/backend/websocket"
 
@@ -22,6 +24,7 @@ type Handler struct {
 	Users      *users.Repository
 	Sessions   *sessions.Repository
 	SessionTTL time.Duration
+	Uploads    *uploads.Service
 	Hub        *ws.Hub // WebSocket hub — used by WSHandler in ws_handler.go
 }
 
@@ -32,11 +35,13 @@ func NewHandler(
 	sessionRepo *sessions.Repository,
 	sessionTTL time.Duration,
 	hub *ws.Hub,
+	uploadService *uploads.Service,
 ) *Handler {
 	return &Handler{
 		Users:      userRepo,
 		Sessions:   sessionRepo,
 		SessionTTL: sessionTTL,
+		Uploads:    uploadService,
 		Hub:        hub,
 	}
 }
@@ -61,9 +66,9 @@ type loginRequest struct {
 }
 
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
-	var req registerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid json body")
+	req, err := h.parseRegisterRequest(r)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -125,6 +130,52 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		"message": "user registered successfully",
 		"user":    user,
 	})
+}
+
+func (h *Handler) parseRegisterRequest(r *http.Request) (registerRequest, error) {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		return h.parseMultipartRegisterRequest(r)
+	}
+
+	var req registerRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		return registerRequest{}, fmt.Errorf("invalid json body")
+	}
+	return req, nil
+}
+
+func (h *Handler) parseMultipartRegisterRequest(r *http.Request) (registerRequest, error) {
+	if err := r.ParseMultipartForm(10 << 20); err != nil {
+		return registerRequest{}, fmt.Errorf("invalid multipart form")
+	}
+
+	avatarURL := strings.TrimSpace(r.FormValue("avatar_url"))
+	file, header, err := r.FormFile("avatar_file")
+	if err == nil {
+		defer file.Close()
+		if h.Uploads == nil {
+			return registerRequest{}, fmt.Errorf("uploads are not configured")
+		}
+		savedURL, saveErr := h.Uploads.SaveImage(file, header, "avatars")
+		if saveErr != nil {
+			return registerRequest{}, saveErr
+		}
+		avatarURL = savedURL
+	} else if !errors.Is(err, http.ErrMissingFile) {
+		return registerRequest{}, fmt.Errorf("failed to read uploaded image")
+	}
+
+	return registerRequest{
+		Email:       r.FormValue("email"),
+		Password:    r.FormValue("password"),
+		FirstName:   r.FormValue("first_name"),
+		LastName:    r.FormValue("last_name"),
+		DateOfBirth: r.FormValue("date_of_birth"),
+		AvatarURL:   avatarURL,
+		Nickname:    r.FormValue("nickname"),
+		AboutMe:     r.FormValue("about_me"),
+		IsPrivate:   r.FormValue("is_private") == "true" || r.FormValue("is_private") == "1" || r.FormValue("is_private") == "on",
+	}, nil
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {

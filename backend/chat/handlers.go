@@ -27,6 +27,8 @@ type sendMessageRequest struct {
 	Content string `json:"content"`
 }
 
+const defaultMessagePageSize = 10
+
 func NewHandler(messages *Repository, follows *follow.Repository, userRepo *users.Repository, groupRepo *groups.Repository, hub *ws.Hub) *Handler {
 	return &Handler{
 		Messages: messages,
@@ -55,14 +57,24 @@ func (h *Handler) GetPrivateMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	messages, err := h.Messages.ListBetweenUsers(currentUserID, targetUserID)
+	limit := parsePositiveInt(r.URL.Query().Get("limit"), defaultMessagePageSize)
+	offset := parsePositiveInt(r.URL.Query().Get("offset"), 0)
+	messages, err := h.Messages.ListBetweenUsersPage(currentUserID, targetUserID, limit+1, offset)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to load messages")
 		return
 	}
 
+	hasMore := len(messages) > limit
+	if hasMore {
+		messages = messages[1:]
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"messages": messages,
+		"has_more": hasMore,
+		"limit":    limit,
+		"offset":   offset,
 	})
 }
 
@@ -193,11 +205,15 @@ func (h *Handler) ensureMessageAllowed(currentUserID, targetUserID int64) error 
 		return err
 	}
 
-	isFollowing, err := h.Follows.IsFollowing(currentUserID, targetUserID)
+	currentFollowsTarget, err := h.Follows.IsFollowing(currentUserID, targetUserID)
 	if err != nil {
 		return err
 	}
-	if !isFollowing {
+	targetFollowsCurrent, err := h.Follows.IsFollowing(targetUserID, currentUserID)
+	if err != nil {
+		return err
+	}
+	if !currentFollowsTarget && !targetFollowsCurrent {
 		return errFollowRequired
 	}
 
@@ -225,7 +241,7 @@ func (h *Handler) ensureGroupMessageAllowed(currentUserID, groupID int64) error 
 }
 
 var (
-	errFollowRequired          = errors.New("only followers can message this user")
+	errFollowRequired          = errors.New("one user must follow the other to send messages")
 	errUserNotFound            = errors.New("user not found")
 	errGroupNotFound           = errors.New("group not found")
 	errGroupMembershipRequired = errors.New("only group members can access this chat")
@@ -244,6 +260,14 @@ func handleChatError(w http.ResponseWriter, err error) {
 
 func extractRouteID(r *http.Request) (int64, error) {
 	return strconv.ParseInt(r.PathValue("id"), 10, 64)
+}
+
+func parsePositiveInt(value string, fallback int) int {
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed < 0 {
+		return fallback
+	}
+	return parsed
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

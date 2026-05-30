@@ -9,6 +9,7 @@ const initialRegisterForm = {
   last_name: "",
   date_of_birth: "",
   avatar_url: "",
+  avatar_file: null,
   nickname: "",
   about_me: "",
   is_private: false,
@@ -53,6 +54,16 @@ const initialGroupPostForm = {
 };
 
 const REQUEST_TIMEOUT_MS = 12000;
+const CHAT_PAGE_SIZE = 10;
+
+const HIDDEN_STATUS_MESSAGES = new Set([
+  "Checking current session...",
+  "No active session.",
+  "Session restored.",
+  "Session is active.",
+]);
+
+const HIDDEN_STATUS_PREFIXES = ["Loaded ", "Opened ", "New message in ", "New private message received."];
 
 function getCurrentPath() {
   return window.location.pathname || "/";
@@ -60,9 +71,9 @@ function getCurrentPath() {
 
 function displayName(user) {
   if (!user) {
-    return "Guest";
+    return "Unknown user";
   }
-  return user.nickname || `${user.first_name} ${user.last_name}`;
+  return user.nickname || `${user.first_name} ${user.last_name}`.trim() || user.email || "Unknown user";
 }
 
 function initials(user) {
@@ -72,11 +83,108 @@ function initials(user) {
   return `${user.first_name?.[0] || ""}${user.last_name?.[0] || ""}`.toUpperCase() || "?";
 }
 
+function Avatar({ user, className = "" }) {
+  const classes = ["avatar", className].filter(Boolean).join(" ");
+  return (
+    <span className={classes}>
+      {user?.avatar_url ? <img src={user.avatar_url} alt="" /> : initials(user)}
+    </span>
+  );
+}
+
 function userLabel(user) {
   if (!user) {
+    return "Unknown user";
+  }
+  return user.nickname || `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email || "Unknown user";
+}
+
+function shouldShowStatus(status) {
+  if (!status) {
+    return false;
+  }
+  if (HIDDEN_STATUS_MESSAGES.has(status)) {
+    return false;
+  }
+  return !HIDDEN_STATUS_PREFIXES.some((prefix) => status.startsWith(prefix));
+}
+
+function postAuthorLabel(post, currentUser = null) {
+  if (currentUser && Number(post.user_id) === Number(currentUser.id)) {
+    return displayName(currentUser);
+  }
+  return post.author_name || post.nickname || post.email || "Unknown user";
+}
+
+function commentAuthorLabel(comment) {
+  return comment.author_name || comment.nickname || comment.email || "Unknown user";
+}
+
+function postAvatarUser(post, currentUser) {
+  if (currentUser && Number(post.user_id) === Number(currentUser.id)) {
+    return currentUser;
+  }
+  return {
+    first_name: postAuthorLabel(post, currentUser),
+    avatar_url: post.avatar_url || post.author_avatar_url || "",
+  };
+}
+
+function commentAvatarUser(comment, currentUser) {
+  if (currentUser && Number(comment.user_id) === Number(currentUser.id)) {
+    return currentUser;
+  }
+  return {
+    first_name: commentAuthorLabel(comment),
+    avatar_url: comment.avatar_url || comment.author_avatar_url || "",
+  };
+}
+
+function formatDate(value) {
+  if (!value) {
     return "";
   }
-  return user.nickname || `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email;
+
+  const rawValue = String(value).trim();
+  const normalizedValue = rawValue.replace(" ", "T");
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalizedValue);
+  const looksLikeSQLTimestamp = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(rawValue);
+  const date = new Date(
+    looksLikeSQLTimestamp && !hasTimezone ? `${normalizedValue}Z` : normalizedValue,
+  );
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  const now = new Date();
+  const diffSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
+  if (diffSeconds >= 0 && diffSeconds < 60) {
+    return "Just now";
+  }
+  if (diffSeconds >= 0 && diffSeconds < 3600) {
+    const minutes = Math.max(1, Math.floor(diffSeconds / 60));
+    return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
+  }
+  if (diffSeconds >= 0 && diffSeconds < 86400) {
+    const hours = Math.max(1, Math.floor(diffSeconds / 3600));
+    return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+  }
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate()
+  ) {
+    return "Yesterday";
+  }
+
+  const options =
+    date.getFullYear() === now.getFullYear()
+      ? { month: "short", day: "numeric" }
+      : { month: "short", day: "numeric", year: "numeric" };
+  return date.toLocaleDateString(undefined, options);
 }
 
 export default function App() {
@@ -89,6 +197,8 @@ export default function App() {
     nickname: "",
     about_me: "",
     avatar_url: "",
+    avatar_file: null,
+    is_private: false,
   });
   const [sessionReady, setSessionReady] = useState(false);
   const [status, setStatus] = useState("Checking current session...");
@@ -99,16 +209,15 @@ export default function App() {
   const [feed, setFeed] = useState([]);
   const [myPosts, setMyPosts] = useState([]);
   const [commentsByPost, setCommentsByPost] = useState({});
-  const [openComments, setOpenComments] = useState({});
   const [commentDrafts, setCommentDrafts] = useState({});
   const [commentLoading, setCommentLoading] = useState({});
   const [followTargetLogin, setFollowTargetLogin] = useState("");
-  const [inspectUserLogin, setInspectUserLogin] = useState("");
   const [pendingRequests, setPendingRequests] = useState([]);
-  const [networkFollowers, setNetworkFollowers] = useState([]);
-  const [networkFollowing, setNetworkFollowing] = useState([]);
   const [myFollowers, setMyFollowers] = useState([]);
   const [myFollowing, setMyFollowing] = useState([]);
+  const [viewedProfile, setViewedProfile] = useState(null);
+  const [profileList, setProfileList] = useState([]);
+  const [profileListLoading, setProfileListLoading] = useState(false);
   const [groups, setGroups] = useState([]);
   const [myGroups, setMyGroups] = useState([]);
   const [groupInvitations, setGroupInvitations] = useState([]);
@@ -131,8 +240,19 @@ export default function App() {
   const [groupChatForm, setGroupChatForm] = useState(initialGroupChatForm);
   const [chatForm, setChatForm] = useState(initialChatForm);
   const [chatMessages, setChatMessages] = useState([]);
+  const [chatHasMore, setChatHasMore] = useState(false);
+  const [chatOffset, setChatOffset] = useState(0);
+  const [chatHistoryLoading, setChatHistoryLoading] = useState(false);
   const [chatNotification, setChatNotification] = useState(null);
+  const statusTimerRef = useRef(null);
   const notificationTimerRef = useRef(null);
+  const visibleStatus = shouldShowStatus(status) ? status : "";
+  const postDetailID = path.match(/^\/post\/(\d+)$/)?.[1] || "";
+  const profileDetailID = path.match(/^\/people\/(\d+)$/)?.[1] || "";
+  const profileListMatch = path.match(/^\/people\/(\d+)\/(followers|following)$/);
+  const postDetail = postDetailID
+    ? [...feed, ...myPosts].find((post) => Number(post.id) === Number(postDetailID))
+    : null;
 
   const { isConnected: isChatConnected } = useWebSocket({
     enabled: Boolean(currentUser),
@@ -156,6 +276,7 @@ export default function App() {
         if (prev.some((message) => message.id === incoming.id)) {
           return prev;
         }
+        setChatOffset((offset) => offset + 1);
         return [...prev, incoming];
       });
       setStatus("New private message received.");
@@ -175,11 +296,38 @@ export default function App() {
       });
       setStatus("New message in " + selectedGroup.title + ".");
     },
+    onNotification: (msg) => {
+      const incoming = msg.payload;
+      if (!incoming || typeof incoming !== "object") {
+        return;
+      }
+
+      setNotifications((prev) => {
+        if (prev.some((notification) => notification.id === incoming.id)) {
+          return prev;
+        }
+        return [incoming, ...prev];
+      });
+      if (!incoming.is_read) {
+        setUnreadNotifications((count) => count + 1);
+      }
+      if (incoming.type === "follow_request") {
+        void loadPendingFollowRequests();
+      }
+      if (incoming.type === "group_invitation") {
+        void loadGroupInvitations();
+      }
+      if (incoming.type === "group_join_request") {
+        void loadGroupJoinRequests();
+      }
+      setStatus("New notification.");
+    },
   });
 
   useEffect(() => {
     return () => {
       clearTimeout(notificationTimerRef.current);
+      clearTimeout(statusTimerRef.current);
     };
   }, []);
 
@@ -216,6 +364,7 @@ export default function App() {
       void loadFeed();
       void loadMyNetwork(currentUser.id);
       void loadMyPosts(currentUser.id);
+      void loadPendingFollowRequests();
       void loadGroups();
       void loadMyGroups();
       void loadGroupInvitations();
@@ -228,8 +377,9 @@ export default function App() {
       setMyPosts([]);
       setMyFollowers([]);
       setMyFollowing([]);
-      setNetworkFollowers([]);
-      setNetworkFollowing([]);
+      setViewedProfile(null);
+      setProfileList([]);
+      setProfileListLoading(false);
       setGroups([]);
       setMyGroups([]);
       setGroupInvitations([]);
@@ -251,13 +401,36 @@ export default function App() {
       setGroupEventForm(initialGroupEventForm);
       setGroupInviteLogin("");
       setChatMessages([]);
+      setChatHasMore(false);
+      setChatOffset(0);
+      setChatHistoryLoading(false);
       setChatForm(initialChatForm);
       setCommentsByPost({});
-      setOpenComments({});
       setCommentDrafts({});
       setCommentLoading({});
     }
   }, [currentUser]);
+
+  useEffect(() => {
+    if (!currentUser || !sessionReady) {
+      return;
+    }
+
+    if (profileDetailID) {
+      void loadViewedProfile(profileDetailID);
+      return;
+    }
+
+    setViewedProfile(null);
+  }, [currentUser, sessionReady, profileDetailID]);
+
+  useEffect(() => {
+    if (!currentUser || !sessionReady || !profileListMatch) {
+      return;
+    }
+
+    void loadProfileList(profileListMatch[1], profileListMatch[2]);
+  }, [currentUser, sessionReady, path]);
 
   useEffect(() => {
     if (!myProfile) {
@@ -270,6 +443,8 @@ export default function App() {
       nickname: myProfile.nickname || "",
       about_me: myProfile.about_me || "",
       avatar_url: myProfile.avatar_url || "",
+      avatar_file: null,
+      is_private: Boolean(myProfile.is_private),
     });
   }, [myProfile]);
 
@@ -294,9 +469,9 @@ export default function App() {
       });
     } catch (error) {
       if (error?.name === "AbortError") {
-        throw new Error("Request timed out. Make sure the Go backend is running on localhost:8080.");
+        throw new Error("The request took too long. Please try again.");
       }
-      throw new Error("Could not reach the backend. Make sure the Go server is running before using the app.");
+      throw new Error("We could not connect right now. Please try again.");
     } finally {
       window.clearTimeout(timeoutID);
     }
@@ -353,6 +528,29 @@ export default function App() {
     return data.user;
   }
 
+  async function loadViewedProfile(userID) {
+    try {
+      const data = await request(`/profiles/${userID}`);
+      setViewedProfile(data.profile || null);
+    } catch (error) {
+      setViewedProfile(null);
+      setStatus(error.message);
+    }
+  }
+
+  async function loadProfileList(userID, type) {
+    setProfileListLoading(true);
+    try {
+      const data = await request(`/users/${userID}/${type}`);
+      setProfileList(data[type] || []);
+    } catch (error) {
+      setProfileList([]);
+      setStatus(error.message);
+    } finally {
+      setProfileListLoading(false);
+    }
+  }
+
   async function loadMyNetwork(userID) {
     const [followersData, followingData] = await Promise.all([
       request(`/users/${userID}/followers`),
@@ -369,7 +567,7 @@ export default function App() {
   }
 
   function senderNameForNotification(message) {
-    const knownUsers = [...myFollowers, ...myFollowing, ...networkFollowers, ...networkFollowing];
+    const knownUsers = [...myFollowers, ...myFollowing];
     const sender = knownUsers.find((user) => Number(user.id) === Number(message.sender_id));
     if (sender) {
       return userLabel(sender);
@@ -377,7 +575,7 @@ export default function App() {
     if (Number(chatForm.target_user_id) === Number(message.sender_id) && chatForm.target_login) {
       return chatForm.target_login;
     }
-    return `User #${message.sender_id}`;
+    return "Unknown user";
   }
 
   function showChatNotification(message) {
@@ -399,14 +597,33 @@ export default function App() {
     setChatNotification(null);
   }
 
+  function showTemporaryStatus(message, duration = 3500) {
+    clearTimeout(statusTimerRef.current);
+    setStatus(message);
+    statusTimerRef.current = setTimeout(() => {
+      setStatus("");
+    }, duration);
+  }
+
   async function handleRegister(event) {
     event.preventDefault();
     setLoading(true);
 
     try {
+      const formData = new FormData();
+      Object.entries(registerForm).forEach(([key, value]) => {
+        if (key === "avatar_file") {
+          if (value) {
+            formData.append(key, value);
+          }
+          return;
+        }
+        formData.append(key, key === "is_private" ? String(Boolean(value)) : value ?? "");
+      });
+
       const data = await request("/auth/register", {
         method: "POST",
-        body: registerForm,
+        body: formData,
       });
 
       setStatus(data.message || "User registered successfully.");
@@ -447,28 +664,10 @@ export default function App() {
       const data = await request("/auth/logout", { method: "POST" });
       setCurrentUser(null);
       setMyProfile(null);
-      setStatus(data.message || "Logout successful.");
+      showTemporaryStatus(data.message || "Logout successful.");
       navigate("/login", true);
     } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleRefreshMe() {
-    setLoading(true);
-
-    try {
-      const data = await request("/auth/me");
-      setCurrentUser(data.user);
-      await loadMyProfile();
-      await loadMyNetwork(data.user.id);
-      setStatus("Session is active.");
-    } catch (error) {
-      setCurrentUser(null);
-      setStatus(error.message);
-      navigate("/login", true);
+      showTemporaryStatus(error.message || "Logout unsuccessful.");
     } finally {
       setLoading(false);
     }
@@ -555,7 +754,6 @@ export default function App() {
     }
   }
 
-
   async function loadCommentsForPost(postID, options = {}) {
     const { silent = false } = options;
 
@@ -580,26 +778,6 @@ export default function App() {
         ...prev,
         [postID]: false,
       }));
-    }
-  }
-
-  async function toggleComments(postID) {
-    const isOpen = Boolean(openComments[postID]);
-    if (isOpen) {
-      setOpenComments((prev) => ({
-        ...prev,
-        [postID]: false,
-      }));
-      return;
-    }
-
-    setOpenComments((prev) => ({
-      ...prev,
-      [postID]: true,
-    }));
-
-    if (!commentsByPost[postID]) {
-      await loadCommentsForPost(postID, { silent: true });
     }
   }
 
@@ -633,10 +811,6 @@ export default function App() {
         ...prev,
         [postID]: { content: "", image_file: null },
       }));
-      setOpenComments((prev) => ({
-        ...prev,
-        [postID]: true,
-      }));
       setStatus("Comment created.");
     } catch (error) {
       setStatus(error.message);
@@ -645,7 +819,7 @@ export default function App() {
     }
   }
 
-  async function handleSendFollow(event) {
+  async function handleFindProfile(event) {
     event.preventDefault();
     if (!followTargetLogin.trim()) {
       setStatus("Enter a username or email first.");
@@ -655,11 +829,7 @@ export default function App() {
     setLoading(true);
     try {
       const targetUser = await resolveUser(followTargetLogin);
-      const data = await request(`/follow/${targetUser.id}`, { method: "POST" });
-      if (currentUser) {
-        await loadMyNetwork(currentUser.id);
-      }
-      setStatus(data.message || "Follow action completed.");
+      navigate(`/people/${targetUser.id}`);
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -667,21 +837,15 @@ export default function App() {
     }
   }
 
-  async function handleUnfollow(event) {
-    event.preventDefault();
-    if (!followTargetLogin.trim()) {
-      setStatus("Enter a username or email first.");
-      return;
-    }
-
+  async function handleFollowProfile(userID) {
     setLoading(true);
     try {
-      const targetUser = await resolveUser(followTargetLogin);
-      const data = await request(`/follow/${targetUser.id}`, { method: "DELETE" });
+      const data = await request(`/follow/${userID}`, { method: "POST" });
+      setStatus(data.message || "Follow request sent.");
       if (currentUser) {
         await loadMyNetwork(currentUser.id);
       }
-      setStatus(data.message || "Unfollowed successfully.");
+      await loadViewedProfile(userID);
       await loadFeed();
     } catch (error) {
       setStatus(error.message);
@@ -690,12 +854,16 @@ export default function App() {
     }
   }
 
-  async function handleLoadRequests() {
+  async function handleUnfollowProfile(userID) {
     setLoading(true);
     try {
-      const data = await request("/follow-requests");
-      setPendingRequests(data.requests || []);
-      setStatus("Loaded pending follow requests.");
+      const data = await request(`/follow/${userID}`, { method: "DELETE" });
+      setStatus(data.message || "Unfollowed successfully.");
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
+      await loadViewedProfile(userID);
+      await loadFeed();
     } catch (error) {
       setStatus(error.message);
     } finally {
@@ -710,7 +878,7 @@ export default function App() {
         method: "POST",
       });
       setStatus(data.message || `Request ${action}ed.`);
-      await handleLoadRequestsAfterDecision();
+      await loadPendingFollowRequests();
       if (currentUser) {
         await loadMyNetwork(currentUser.id);
       }
@@ -722,49 +890,34 @@ export default function App() {
     }
   }
 
-  async function handleLoadFollowers(event) {
-    event.preventDefault();
-    if (!inspectUserLogin.trim()) {
-      setStatus("Enter a username or email to inspect first.");
-      return;
-    }
-
-    setLoading(true);
+  async function loadPendingFollowRequests() {
     try {
-      const lookup = await request(`/users/lookup?login=${encodeURIComponent(inspectUserLogin.trim())}`);
-      const data = await request(`/users/${lookup.user.id}/followers`);
-      setNetworkFollowers(data.followers || []);
-      setStatus(`Loaded followers for ${lookup.user.nickname || lookup.user.email}.`);
+      const data = await request("/follow-requests");
+      setPendingRequests(data.requests || []);
     } catch (error) {
       setStatus(error.message);
-    } finally {
-      setLoading(false);
     }
   }
 
-  async function handleLoadFollowing(event) {
-    event.preventDefault();
-    if (!inspectUserLogin.trim()) {
-      setStatus("Enter a username or email to inspect first.");
-      return;
-    }
+  async function loadPrivateChatPage(targetUserID, options = {}) {
+    const { offset = 0, mode = "replace" } = options;
+    const data = await request(
+      `/messages/private/${targetUserID}?limit=${CHAT_PAGE_SIZE}&offset=${offset}`,
+    );
+    const messages = data.messages || [];
 
-    setLoading(true);
-    try {
-      const lookup = await request(`/users/lookup?login=${encodeURIComponent(inspectUserLogin.trim())}`);
-      const data = await request(`/users/${lookup.user.id}/following`);
-      setNetworkFollowing(data.following || []);
-      setStatus(`Loaded following for ${lookup.user.nickname || lookup.user.email}.`);
-    } catch (error) {
-      setStatus(error.message);
-    } finally {
-      setLoading(false);
-    }
-  }
+    setChatMessages((prev) => {
+      if (mode !== "prepend") {
+        return messages;
+      }
 
-  async function handleLoadRequestsAfterDecision() {
-    const data = await request("/follow-requests");
-    setPendingRequests(data.requests || []);
+      const existingIDs = new Set(prev.map((message) => message.id));
+      return [...messages.filter((message) => !existingIDs.has(message.id)), ...prev];
+    });
+    setChatHasMore(Boolean(data.has_more));
+    setChatOffset(offset + messages.length);
+
+    return messages;
   }
 
   async function handleLoadChat(event) {
@@ -777,8 +930,7 @@ export default function App() {
     setLoading(true);
     try {
       const targetUser = await resolveUser(chatForm.target_login);
-      const data = await request(`/messages/private/${targetUser.id}`);
-      setChatMessages(data.messages || []);
+      await loadPrivateChatPage(targetUser.id);
       setChatForm((prev) => ({
         ...prev,
         target_user_id: String(targetUser.id),
@@ -789,6 +941,24 @@ export default function App() {
       setStatus(error.message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function loadMorePrivateMessages() {
+    if (!chatForm.target_user_id || !chatHasMore || chatHistoryLoading) {
+      return;
+    }
+
+    setChatHistoryLoading(true);
+    try {
+      await loadPrivateChatPage(chatForm.target_user_id, {
+        offset: chatOffset,
+        mode: "prepend",
+      });
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setChatHistoryLoading(false);
     }
   }
 
@@ -818,6 +988,7 @@ export default function App() {
         body: { content: chatForm.content },
       });
       if (data.message) {
+        setChatOffset((offset) => offset + 1);
         setChatMessages((prev) => [...prev, data.message]);
       }
       setChatForm((prev) => ({
@@ -839,9 +1010,20 @@ export default function App() {
     setLoading(true);
 
     try {
+      const formData = new FormData();
+      formData.append("first_name", editProfileForm.first_name.trim());
+      formData.append("last_name", editProfileForm.last_name.trim());
+      formData.append("nickname", editProfileForm.nickname.trim());
+      formData.append("about_me", editProfileForm.about_me.trim());
+      formData.append("avatar_url", editProfileForm.avatar_url.trim());
+      formData.append("is_private", String(Boolean(editProfileForm.is_private)));
+      if (editProfileForm.avatar_file) {
+        formData.append("avatar_file", editProfileForm.avatar_file);
+      }
+
       const data = await request("/profile/me", {
         method: "PATCH",
-        body: editProfileForm,
+        body: formData,
       });
       setStatus(data.message || "Profile updated.");
       if (data.profile) {
@@ -863,19 +1045,6 @@ export default function App() {
       await loadMyProfile();
     } catch (error) {
       setStatus(error.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleRefreshMyPosts() {
-    if (!currentUser) {
-      return;
-    }
-    setLoading(true);
-    try {
-      await loadMyPosts(currentUser.id);
-      setStatus("Profile posts refreshed.");
     } finally {
       setLoading(false);
     }
@@ -1327,10 +1496,10 @@ export default function App() {
   }
 
   function updateRegisterField(event) {
-    const { name, value, type, checked } = event.target;
+    const { name, value, type, checked, files } = event.target;
     setRegisterForm((prev) => ({
       ...prev,
-      [name]: type === "checkbox" ? checked : value,
+      [name]: type === "file" ? files?.[0] || null : type === "checkbox" ? checked : value,
     }));
   }
 
@@ -1350,7 +1519,6 @@ export default function App() {
     }));
   }
 
-
   function updateCommentDraft(postID, event) {
     const { name, value, files, type } = event.target;
     setCommentDrafts((prev) => ({
@@ -1364,6 +1532,11 @@ export default function App() {
 
   function updateChatField(event) {
     const { name, value } = event.target;
+    if (name === "target_login") {
+      setChatMessages([]);
+      setChatHasMore(false);
+      setChatOffset(0);
+    }
     setChatForm((prev) => ({
       ...prev,
       target_user_id: name === "target_login" ? "" : prev.target_user_id,
@@ -1372,18 +1545,17 @@ export default function App() {
   }
 
   function updateEditProfileField(event) {
-    const { name, value } = event.target;
+    const { name, value, checked, files, type } = event.target;
     setEditProfileForm((prev) => ({
       ...prev,
-      [name]: value,
+      [name]: type === "checkbox" ? checked : type === "file" ? files?.[0] || null : value,
     }));
   }
 
   async function openChatWithUser(user) {
     setLoading(true);
     try {
-      const data = await request(`/messages/private/${user.id}`);
-      setChatMessages(data.messages || []);
+      await loadPrivateChatPage(user.id);
       setChatForm((prev) => ({
         ...prev,
         target_user_id: String(user.id),
@@ -1401,9 +1573,8 @@ export default function App() {
     return (
       <main className="auth-shell">
         <section className="auth-card loading-card">
-          <p className="eyebrow">Social Network</p>
-          <h1>Syncing your space</h1>
-          <p>{status}</p>
+          <p className="eyebrow">Circle</p>
+          <h1>Loading</h1>
         </section>
       </main>
     );
@@ -1414,12 +1585,12 @@ export default function App() {
       {chatNotification ? (
         <ChatNotification notification={chatNotification} onDismiss={dismissChatNotification} />
       ) : null}
+      {visibleStatus ? <StatusPill status={visibleStatus} /> : null}
 
       {currentUser ? (
         <header className="app-header">
           <button className="brand" type="button" onClick={() => navigate("/")}>
-            <span className="brand-mark">SN</span>
-            <span>Social Network</span>
+            Circle
           </button>
           <nav className="top-nav">
             <button
@@ -1444,6 +1615,13 @@ export default function App() {
               Groups
             </button>
             <button
+              className={path === "/messages" ? "top-nav-item active" : "top-nav-item"}
+              type="button"
+              onClick={() => navigate("/messages")}
+            >
+              Messages
+            </button>
+            <button
               className={path === "/notifications" ? "top-nav-item active nav-with-count" : "top-nav-item nav-with-count"}
               type="button"
               onClick={() => navigate("/notifications")}
@@ -1451,12 +1629,9 @@ export default function App() {
               Notifications
               {unreadNotifications > 0 ? <span className="nav-count">{unreadNotifications}</span> : null}
             </button>
-            <button className="top-nav-item" type="button" onClick={handleRefreshMe}>
-              Sync
-            </button>
           </nav>
           <div className="header-profile">
-            <span className="avatar small">{initials(currentUser)}</span>
+            <Avatar user={currentUser} className="small" />
             <span>{displayName(currentUser)}</span>
             <button className="ghost-button" onClick={handleLogout} disabled={loading} type="button">
               Logout
@@ -1466,17 +1641,7 @@ export default function App() {
       ) : null}
 
       {!currentUser ? (
-        <>
-          <section className="auth-hero">
-            <p className="eyebrow">Student Social Network</p>
-            <h1>A sharper home for every part of the project.</h1>
-            <p>
-              Move between feed, profile, groups, notifications, and chat in one calmer interface
-              while the Go backend keeps sessions, privacy, and data in sync.
-            </p>
-          </section>
-
-          <section className="auth-panel">
+        <section className="auth-panel auth-panel-centered">
             <div className="auth-tabs">
               <button
                 className={path === "/login" ? "auth-tab active" : "auth-tab"}
@@ -1493,8 +1658,6 @@ export default function App() {
                 Register
               </button>
             </div>
-
-            <StatusPill status={status} />
 
             {path === "/register" ? (
               <RegisterPage
@@ -1513,8 +1676,7 @@ export default function App() {
                 onGoRegister={() => navigate("/register")}
               />
             )}
-          </section>
-        </>
+        </section>
       ) : path === "/profile" ? (
         <ProfilePage
           currentUser={currentUser}
@@ -1526,13 +1688,25 @@ export default function App() {
           loading={loading}
           onEditProfileField={updateEditProfileField}
           onUpdateProfile={handleUpdateProfile}
-          onRefreshMyPosts={handleRefreshMyPosts}
           onDeletePost={handleDeletePost}
+          onOpenPost={(postID) => navigate(`/post/${postID}`)}
+          onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
+          onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
+        />
+      ) : profileListMatch ? (
+        <ProfileListPage
+          currentUser={currentUser}
+          title={profileListMatch[2] === "followers" ? "Followers" : "Following"}
+          users={profileList}
+          loading={profileListLoading}
+          onBack={() => navigate(`/people/${profileListMatch[1]}`)}
+          onOpenProfile={(userID) => navigate(`/people/${userID}`)}
         />
       ) : path === "/groups" ? (
         <GroupsPage
           currentUser={currentUser}
-          status={status}
+          myFollowers={myFollowers}
+          myFollowing={myFollowing}
           groups={groups}
           myGroups={myGroups}
           groupInvitations={groupInvitations}
@@ -1560,75 +1734,90 @@ export default function App() {
           onGroupInviteLoginChange={setGroupInviteLogin}
           onCreateGroup={handleCreateGroup}
           onOpenGroup={openGroup}
-          onRefreshGroups={loadGroups}
-          onRefreshMyGroups={loadMyGroups}
           onRequestJoin={handleRequestJoinGroup}
           onInviteUser={handleInviteToGroup}
-          onRefreshInvitations={loadGroupInvitations}
           onInvitationDecision={handleGroupInvitationDecision}
-          onRefreshJoinRequests={loadGroupJoinRequests}
           onJoinRequestDecision={handleGroupJoinRequestDecision}
           onCreateEvent={handleCreateGroupEvent}
           onCreateGroupPost={handleCreateGroupPost}
           onDeleteGroupPost={handleDeleteGroupPost}
           onToggleGroupPostComments={toggleGroupPostComments}
           onCreateGroupPostComment={handleCreateGroupPostComment}
-          onRefreshGroupPosts={() => selectedGroup?.id ? loadGroupPosts(selectedGroup.id) : Promise.resolve()}
           onRespondEvent={handleEventResponse}
-          onRefreshGroupChat={() => selectedGroup?.id ? loadGroupMessages(selectedGroup.id) : Promise.resolve()}
           onSendGroupChat={handleSendGroupMessage}
+          onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
+          onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
+        />
+      ) : path === "/messages" ? (
+        <MessagesPage
+          currentUser={currentUser}
+          myFollowing={myFollowing}
+          chatForm={chatForm}
+          chatMessages={chatMessages}
+          chatHasMore={chatHasMore}
+          chatHistoryLoading={chatHistoryLoading}
+          isChatConnected={isChatConnected}
+          loading={loading}
+          onChatChange={updateChatField}
+          onLoadChat={handleLoadChat}
+          onLoadMoreMessages={loadMorePrivateMessages}
+          onSendChat={handleSendChat}
+          onOpenChatWithUser={openChatWithUser}
+        />
+      ) : profileDetailID ? (
+        <PublicProfilePage
+          currentUser={currentUser}
+          profile={viewedProfile}
+          loading={loading}
+          onBack={() => navigate("/")}
+          onFollow={handleFollowProfile}
+          onUnfollow={handleUnfollowProfile}
+          onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
+          onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
+        />
+      ) : postDetailID ? (
+        <PostDetailPage
+          post={postDetail}
+          postID={postDetailID}
+          currentUser={currentUser}
+          loading={loading}
+          comments={commentsByPost[postDetailID] || []}
+          draft={commentDrafts[postDetailID] || { content: "", image_file: null }}
+          commentsLoading={Boolean(commentLoading[postDetailID])}
+          onBack={() => navigate("/")}
+          onDeletePost={handleDeletePost}
+          onDraftChange={updateCommentDraft}
+          onLoadComments={loadCommentsForPost}
+          onSubmitComment={handleInlineCommentCreate}
         />
       ) : path === "/notifications" ? (
         <NotificationsPage
-          currentUser={currentUser}
-          status={status}
           notifications={notifications}
           unreadNotifications={unreadNotifications}
           loading={loading}
-          onRefreshNotifications={loadNotifications}
           onMarkRead={handleMarkNotificationRead}
           onMarkAllRead={handleMarkAllNotificationsRead}
         />
       ) : (
         <HomePage
           currentUser={currentUser}
-          status={status}
           postForm={postForm}
           feed={feed}
           followTargetLogin={followTargetLogin}
-          inspectUserLogin={inspectUserLogin}
           pendingRequests={pendingRequests}
-          networkFollowers={networkFollowers}
-          networkFollowing={networkFollowing}
           myFollowers={myFollowers}
           myFollowing={myFollowing}
-          chatForm={chatForm}
-          chatMessages={chatMessages}
-          commentsByPost={commentsByPost}
-          openComments={openComments}
-          commentDrafts={commentDrafts}
-          commentLoading={commentLoading}
-          isChatConnected={isChatConnected}
           loading={loading}
           onPostChange={updatePostField}
-          onCommentDraftChange={updateCommentDraft}
-          onChatChange={updateChatField}
           onCreatePost={handleCreatePost}
-          onCreateInlineComment={handleInlineCommentCreate}
           onDeletePost={handleDeletePost}
-          onToggleComments={toggleComments}
-          onLoadFeed={loadFeed}
-          onLoadChat={handleLoadChat}
-          onSendChat={handleSendChat}
+          onOpenPost={(postID) => navigate(`/post/${postID}`)}
+          onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
+          onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
           onFollowTargetChange={setFollowTargetLogin}
-          onInspectUserChange={setInspectUserLogin}
-          onSendFollow={handleSendFollow}
-          onUnfollow={handleUnfollow}
-          onLoadRequests={handleLoadRequests}
+          onFindProfile={handleFindProfile}
           onRequestDecision={handleRequestDecision}
-          onLoadFollowers={handleLoadFollowers}
-          onLoadFollowing={handleLoadFollowing}
-          onOpenChatWithUser={openChatWithUser}
+          onOpenProfile={(userID) => navigate(`/people/${userID}`)}
         />
       )}
     </main>
@@ -1636,77 +1825,54 @@ export default function App() {
 }
 
 function NotificationsPage({
-  currentUser,
-  status,
   notifications,
   unreadNotifications,
   loading,
-  onRefreshNotifications,
   onMarkRead,
   onMarkAllRead,
 }) {
-  return (
-    <section className="social-layout">
-      <aside className="left-rail">
-        <ProfileCard user={currentUser} />
-        <article className="side-card">
-          <h3>Unread</h3>
-          <div className="stats-grid">
-            <span>
-              <strong>{unreadNotifications}</strong>
-              New notifications
-            </span>
-          </div>
-        </article>
-      </aside>
+  const unreadItems = notifications.filter((notification) => !notification.is_read);
 
+  return (
+    <section className="center-layout notifications-layout">
       <section className="feed-column">
-        <PageHero
-          eyebrow="Inbox"
-          title="Notifications"
-          subtitle="Follow requests, invitations, join approvals, and event activity stay here so nothing gets missed."
-          stats={[
-            { label: "Unread now", value: unreadNotifications },
-            { label: "Total items", value: notifications.length },
-          ]}
-        />
-        <StatusPill status={status} />
-        <article className="side-card">
-          <div className="feed-header">
+        <article className="side-card notifications-panel">
+          <div className="notification-header">
             <div>
               <p className="eyebrow">Activity</p>
               <h2>Notifications</h2>
+              <p className="muted">
+                {unreadNotifications > 0 ? `${unreadNotifications} unread` : "All caught up"}
+              </p>
             </div>
-            <div className="button-row">
-              <button className="ghost-button" type="button" onClick={onRefreshNotifications} disabled={loading}>
-                Refresh
-              </button>
-              <button type="button" onClick={onMarkAllRead} disabled={loading || notifications.length === 0}>
+            {unreadItems.length > 0 ? (
+          <button className="primary-button" type="button" onClick={onMarkAllRead} disabled={loading}>
                 Mark all read
               </button>
-            </div>
+            ) : null}
           </div>
 
           <div className="notification-stack">
             {notifications.length === 0 ? (
-              <p className="muted">No notifications yet. Try a private follow request, group invite, join request, or group event.</p>
+              <p className="muted">No notifications yet.</p>
             ) : (
               notifications.map((notification) => (
                 <article
                   className={notification.is_read ? "notification-card" : "notification-card unread"}
                   key={notification.id}
                 >
-                  <div className="card-title-row">
+                  <div className="notification-row">
+                    <span className="notification-icon" aria-hidden="true" />
                     <div>
                       <h3>{notification.title}</h3>
                       <p>{notification.message}</p>
+                      <div className="notification-meta">
+                        <span>{notification.actor_name || "System"}</span>
+                        <span>{formatDate(notification.created_at)}</span>
+                        <span>{notification.type}</span>
+                      </div>
                     </div>
                     {!notification.is_read ? <span className="unread-dot" /> : null}
-                  </div>
-                  <div className="notification-meta">
-                    <span>{notification.actor_name || "System"}</span>
-                    <span>{notification.created_at}</span>
-                    <span>{notification.type}</span>
                   </div>
                   {!notification.is_read ? (
                     <button className="ghost-button" type="button" onClick={() => onMarkRead(notification.id)} disabled={loading}>
@@ -1719,18 +1885,344 @@ function NotificationsPage({
           </div>
         </article>
       </section>
+    </section>
+  );
+}
 
-      <aside className="right-rail">
-        <article className="side-card">
-          <h3>What appears here</h3>
-          <ul className="plain-list">
-            <li>Private follow requests</li>
-            <li>Group invitations</li>
-            <li>Group join requests sent to creators</li>
-            <li>New group events for members</li>
-          </ul>
-        </article>
+function MessagesPage({
+  currentUser,
+  myFollowing,
+  chatForm,
+  chatMessages,
+  chatHasMore,
+  chatHistoryLoading,
+  isChatConnected,
+  loading,
+  onChatChange,
+  onLoadChat,
+  onLoadMoreMessages,
+  onSendChat,
+  onOpenChatWithUser,
+}) {
+  const activeUser = myFollowing.find((user) => Number(user.id) === Number(chatForm.target_user_id));
+  const activeName = activeUser ? userLabel(activeUser) : chatForm.target_login || "Messages";
+  const threadRef = useRef(null);
+  const previousScrollHeightRef = useRef(0);
+  const loadingOlderRef = useRef(false);
+
+  useEffect(() => {
+    const thread = threadRef.current;
+    if (!thread) {
+      return;
+    }
+    thread.scrollTop = thread.scrollHeight;
+  }, [chatForm.target_user_id]);
+
+  useEffect(() => {
+    const thread = threadRef.current;
+    if (!thread) {
+      return;
+    }
+
+    if (loadingOlderRef.current) {
+      thread.scrollTop = thread.scrollHeight - previousScrollHeightRef.current;
+      loadingOlderRef.current = false;
+      return;
+    }
+
+    thread.scrollTop = thread.scrollHeight;
+  }, [chatMessages]);
+
+  function handleThreadScroll() {
+    const thread = threadRef.current;
+    if (!thread || thread.scrollTop > 40 || !chatHasMore || chatHistoryLoading) {
+      return;
+    }
+
+    previousScrollHeightRef.current = thread.scrollHeight;
+    loadingOlderRef.current = true;
+    void onLoadMoreMessages().finally(() => {
+      window.setTimeout(() => {
+        loadingOlderRef.current = false;
+      }, 200);
+    });
+  }
+
+  return (
+    <section className="messages-layout">
+      <aside className="messages-sidebar">
+        <div className="messages-sidebar-header">
+          <div>
+            <p className="eyebrow">Conversations</p>
+            <h2>Messages</h2>
+          </div>
+          <span className={isChatConnected ? "chat-badge online" : "chat-badge offline"}>
+            {isChatConnected ? "Live" : "Offline"}
+          </span>
+        </div>
+
+        <div className="conversation-list">
+          {myFollowing.length === 0 ? (
+            <p className="muted">No users yet.</p>
+          ) : (
+            myFollowing.map((user) => {
+              const isActive = Number(user.id) === Number(chatForm.target_user_id);
+              return (
+                <button
+                  className={isActive ? "conversation-item active" : "conversation-item"}
+                  key={user.id}
+                  type="button"
+                  onClick={() => onOpenChatWithUser(user)}
+                >
+                  <Avatar user={user} className="small" />
+                  <span>
+                    <strong>{userLabel(user)}</strong>
+                    <small>Private message</small>
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
       </aside>
+
+      <section className="messages-panel">
+        <header className="messages-header">
+          <Avatar user={activeUser || currentUser} />
+          <div>
+            <h2>{activeName}</h2>
+            <p className="muted">
+              {chatForm.target_user_id ? "Private conversation" : "Choose someone you follow to start chatting."}
+            </p>
+          </div>
+        </header>
+
+        <form className="message-search" onSubmit={onLoadChat}>
+          <input
+            name="target_login"
+            value={chatForm.target_login}
+            onChange={onChatChange}
+            placeholder="Find by username or email"
+          />
+          <button className="primary-button" type="submit" disabled={loading}>Open</button>
+        </form>
+
+        <div className="chat-thread messages-thread" ref={threadRef} onScroll={handleThreadScroll}>
+          {chatHistoryLoading ? <p className="muted load-more-note">Loading older messages...</p> : null}
+          {!chatHistoryLoading && chatHasMore ? <p className="muted load-more-note">Scroll up for older messages</p> : null}
+          {chatMessages.length === 0 ? (
+            <p className="muted">No messages yet.</p>
+          ) : (
+            chatMessages.map((message) => {
+              const isIncoming = message.sender_id === Number(chatForm.target_user_id);
+              return (
+                <div className={isIncoming ? "chat-message incoming" : "chat-message outgoing"} key={message.id}>
+                  <strong>{isIncoming ? activeName : "You"}</strong>
+                  <p>{message.content}</p>
+                  <span>{formatDate(message.created_at)}</span>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <form className="message-composer" onSubmit={onSendChat}>
+          <textarea
+            name="content"
+            value={chatForm.content}
+            onChange={onChatChange}
+            rows="3"
+            placeholder="Write a message"
+          />
+          <button className="primary-button" type="submit" disabled={loading || !chatForm.target_user_id}>Send</button>
+        </form>
+      </section>
+    </section>
+  );
+}
+
+function PostDetailPage({
+  post,
+  postID,
+  currentUser,
+  loading,
+  comments,
+  draft,
+  commentsLoading,
+  onBack,
+  onDeletePost,
+  onDraftChange,
+  onLoadComments,
+  onSubmitComment,
+}) {
+  useEffect(() => {
+    void onLoadComments(postID, { silent: true });
+  }, [postID]);
+
+  if (!post) {
+    return (
+      <section className="center-layout post-detail-layout">
+        <article className="empty-feed">
+          <h3>No posts yet.</h3>
+          <button className="ghost-button" type="button" onClick={onBack}>
+            Back to feed
+          </button>
+        </article>
+      </section>
+    );
+  }
+
+  return (
+    <section className="center-layout post-detail-layout">
+      <button className="text-button post-detail-back" type="button" onClick={onBack}>
+        Back to feed
+      </button>
+      <article className="post-card post-detail-card">
+        <header className="post-header">
+          <Avatar user={postAvatarUser(post, currentUser)} className="small" />
+          <div>
+            <strong>{postAuthorLabel(post, currentUser)}</strong>
+            <p>{formatDate(post.created_at)} - {post.privacy || "Public post"}</p>
+          </div>
+        </header>
+        <p className="post-content">{post.content}</p>
+        {post.image_url ? <img className="post-image" src={post.image_url} alt="" /> : null}
+        <footer className="post-footer post-actions">
+          <span>{post.privacy || "Public post"}</span>
+          {post.user_id === currentUser.id ? (
+            <button
+              className="text-button danger"
+              type="button"
+              onClick={() => onDeletePost(post.id)}
+              disabled={loading}
+            >
+              Delete
+            </button>
+          ) : null}
+        </footer>
+        {commentsLoading ? <p className="muted">Loading...</p> : null}
+        <PostComments
+          postID={post.id}
+          comments={comments}
+          currentUser={currentUser}
+          draft={draft}
+          loading={loading}
+          onDraftChange={onDraftChange}
+          onSubmit={onSubmitComment}
+        />
+      </article>
+    </section>
+  );
+}
+
+function PublicProfilePage({
+  currentUser,
+  profile,
+  loading,
+  onBack,
+  onFollow,
+  onUnfollow,
+  onOpenFollowers,
+  onOpenFollowing,
+}) {
+  if (!profile) {
+    return (
+      <section className="center-layout">
+        <article className="empty-feed">
+          <h3>Profile not found.</h3>
+          <button className="ghost-button" type="button" onClick={onBack}>
+            Back
+          </button>
+        </article>
+      </section>
+    );
+  }
+
+  const isSelf = Number(profile.id) === Number(currentUser.id);
+  const canFollow = !isSelf && profile.relationship === "none";
+  const canUnfollow = !isSelf && profile.relationship === "following";
+  const isRequested = !isSelf && profile.relationship === "requested";
+  const canOpenNetwork = Boolean(profile.can_view_private);
+
+  return (
+    <section className="center-layout public-profile-layout">
+      <button className="text-button post-detail-back" type="button" onClick={onBack}>
+        Back
+      </button>
+      <article className="profile-card public-profile-card">
+        <div className="cover" />
+        <div className="profile-body">
+          <div className="profile-main">
+            <Avatar user={profile} className="profile-avatar" />
+            <div>
+              <h2>{displayName(profile)}</h2>
+              <span className="visibility-pill">{profile.is_private ? "Private profile" : "Public profile"}</span>
+            </div>
+          </div>
+
+          {profile.can_view_private ? (
+            <p className="profile-bio">{profile.about_me || "No bio yet."}</p>
+          ) : (
+            <p className="profile-bio">This profile is private.</p>
+          )}
+
+          <dl className="profile-meta">
+            <button type="button" onClick={() => onOpenFollowers(profile.id)} disabled={!canOpenNetwork}>
+              <dt>Followers</dt>
+              <dd>{profile.followers_count ?? 0}</dd>
+            </button>
+            <button type="button" onClick={() => onOpenFollowing(profile.id)} disabled={!canOpenNetwork}>
+              <dt>Following</dt>
+              <dd>{profile.following_count ?? 0}</dd>
+            </button>
+          </dl>
+
+          <div className="button-row">
+            {canFollow ? (
+              <button className="primary-button" type="button" onClick={() => onFollow(profile.id)} disabled={loading}>
+                {profile.is_private ? "Send follow request" : "Follow"}
+              </button>
+            ) : null}
+            {canUnfollow ? (
+              <button className="ghost-button" type="button" onClick={() => onUnfollow(profile.id)} disabled={loading}>
+                Unfollow
+              </button>
+            ) : null}
+            {isRequested ? <span className="event-response">Request sent</span> : null}
+          </div>
+        </div>
+      </article>
+    </section>
+  );
+}
+
+function ProfileListPage({ currentUser, title, users, loading, onBack, onOpenProfile }) {
+  return (
+    <section className="center-layout profile-list-page">
+      <button className="text-button post-detail-back" type="button" onClick={onBack}>
+        Back to profile
+      </button>
+      <article className="side-card">
+        <div className="feed-header">
+          <div>
+            <p className="eyebrow">People</p>
+            <h2>{title}</h2>
+          </div>
+        </div>
+        <div className="profile-list">
+          {loading ? <p className="muted">Loading...</p> : null}
+          {!loading && users.length === 0 ? <p className="muted">No users yet.</p> : null}
+          {users.map((user) => (
+            <button className="profile-list-item" type="button" key={user.id} onClick={() => onOpenProfile(user.id)}>
+              <Avatar user={user} className="small" />
+              <span>
+                <strong>{userLabel(user)}</strong>
+                <small>{Number(user.id) === Number(currentUser.id) ? "You" : user.is_private ? "Private profile" : "Public profile"}</small>
+              </span>
+            </button>
+          ))}
+        </div>
+      </article>
     </section>
   );
 }
@@ -1745,15 +2237,23 @@ function ProfilePage({
   loading,
   onEditProfileField,
   onUpdateProfile,
-  onRefreshMyPosts,
   onDeletePost,
+  onOpenPost,
+  onOpenFollowers,
+  onOpenFollowing,
 }) {
   const [isEditOpen, setIsEditOpen] = useState(false);
 
   return (
     <section className="social-layout">
       <aside className="left-rail">
-        <ProfileCard user={currentUser} />
+        <ProfileCard
+          user={currentUser}
+          followersCount={myFollowers.length}
+          followingCount={myFollowing.length}
+          onOpenFollowers={() => onOpenFollowers(currentUser.id)}
+          onOpenFollowing={() => onOpenFollowing(currentUser.id)}
+        />
       </aside>
 
       <section className="feed-column">
@@ -1774,7 +2274,7 @@ function ProfilePage({
               Edit Profile
             </button>
           </div>
-          <dl className="profile-meta">
+          <dl className="profile-meta profile-details">
             <div>
               <dt>First Name</dt>
               <dd>{currentUser.first_name}</dd>
@@ -1846,14 +2346,27 @@ function ProfilePage({
                   />
                 </label>
                 <label>
-                  Avatar URL
+                  Profile photo
+                  <input
+                    name="avatar_file"
+                    type="file"
+                    accept="image/jpeg,image/png,image/gif"
+                    onChange={onEditProfileField}
+                  />
+                </label>
+                <label>
+                  Photo URL
                   <input
                     name="avatar_url"
                     value={editProfileForm.avatar_url}
                     onChange={onEditProfileField}
+                    placeholder="https://..."
                   />
                 </label>
               </div>
+              {editProfileForm.avatar_file ? (
+                <p className="inline-note">Selected: {editProfileForm.avatar_file.name}</p>
+              ) : null}
               <label>
                 About Me
                 <textarea
@@ -1863,8 +2376,17 @@ function ProfilePage({
                   rows="3"
                 />
               </label>
-              <button type="submit" disabled={loading}>
-                Save Profile
+              <label className="switch-row">
+                <input
+                  name="is_private"
+                  type="checkbox"
+                  checked={Boolean(editProfileForm.is_private)}
+                  onChange={onEditProfileField}
+                />
+                <span>Private profile</span>
+              </label>
+              <button className="primary-button" type="submit" disabled={loading}>
+                Save profile
               </button>
             </form>
           </div>
@@ -1876,15 +2398,13 @@ function ProfilePage({
               <p className="eyebrow">Profile</p>
               <h2>My Posts</h2>
             </div>
-            <button className="ghost-button" type="button" onClick={onRefreshMyPosts} disabled={loading}>
-              Refresh
-            </button>
           </div>
           <FeedList
             posts={myPosts}
             currentUser={currentUser}
             onDeletePost={onDeletePost}
             loading={loading}
+            onOpenPost={onOpenPost}
           />
         </article>
       </section>
@@ -1910,7 +2430,8 @@ function ProfilePage({
 
 function GroupsPage({
   currentUser,
-  status,
+  myFollowers,
+  myFollowing,
   groups,
   myGroups,
   groupInvitations,
@@ -1938,45 +2459,45 @@ function GroupsPage({
   onGroupInviteLoginChange,
   onCreateGroup,
   onOpenGroup,
-  onRefreshGroups,
-  onRefreshMyGroups,
   onRequestJoin,
   onInviteUser,
-  onRefreshInvitations,
   onInvitationDecision,
-  onRefreshJoinRequests,
   onJoinRequestDecision,
   onCreateEvent,
   onCreateGroupPost,
   onDeleteGroupPost,
   onToggleGroupPostComments,
   onCreateGroupPostComment,
-  onRefreshGroupPosts,
   onRespondEvent,
-  onRefreshGroupChat,
   onSendGroupChat,
+  onOpenFollowers,
+  onOpenFollowing,
 }) {
   const relevantJoinRequests = selectedGroup
     ? groupJoinRequests.filter((request) => Number(request.group_id) === Number(selectedGroup.id))
     : [];
+  const hasGroupSideWork = groupInvitations.length > 0 || groupJoinRequests.length > 0;
 
   return (
-    <section className="social-layout">
+    <section className={hasGroupSideWork ? "social-layout" : "social-layout groups-layout-focused"}>
       <aside className="left-rail">
-        <ProfileCard user={currentUser} />
+        <ProfileCard
+          user={currentUser}
+          followersCount={myFollowers.length}
+          followingCount={myFollowing.length}
+          onOpenFollowers={() => onOpenFollowers(currentUser.id)}
+          onOpenFollowing={() => onOpenFollowing(currentUser.id)}
+        />
         <article className="side-card">
           <div className="feed-header">
             <div>
               <p className="eyebrow">Groups</p>
               <h2>My Groups</h2>
             </div>
-            <button className="ghost-button" type="button" onClick={onRefreshMyGroups} disabled={loading}>
-              Refresh
-            </button>
           </div>
           <div className="mini-list">
             {myGroups.length === 0 ? (
-              <p className="muted">You are not in any groups yet.</p>
+              <p className="muted">No groups joined yet.</p>
             ) : (
               myGroups.map((group) => (
                 <button key={group.id} className="group-list-item" type="button" onClick={() => onOpenGroup(group.id)}>
@@ -2000,7 +2521,6 @@ function GroupsPage({
             { label: "Open requests", value: groupJoinRequests.length },
           ]}
         />
-        <StatusPill status={status} />
         <article className="composer-card">
           <div className="feed-header">
             <div>
@@ -2011,7 +2531,7 @@ function GroupsPage({
           <form className="tool-form" onSubmit={onCreateGroup}>
             <input name="title" value={groupForm.title} onChange={onGroupFormChange} placeholder="Group title" />
             <textarea name="description" value={groupForm.description} onChange={onGroupFormChange} rows="3" placeholder="What is this group about?" />
-            <button type="submit" disabled={loading}>Create group</button>
+            <button className="primary-button" type="submit" disabled={loading}>Create group</button>
           </form>
         </article>
 
@@ -2021,9 +2541,6 @@ function GroupsPage({
               <p className="eyebrow">Browse</p>
               <h2>Discover groups</h2>
             </div>
-            <button className="ghost-button" type="button" onClick={onRefreshGroups} disabled={loading}>
-              Refresh
-            </button>
           </div>
           <div className="group-grid">
             {groups.length === 0 ? (
@@ -2040,7 +2557,7 @@ function GroupsPage({
                     <button type="button" onClick={() => onOpenGroup(group.id)} disabled={loading}>Open</button>
                     {!group.is_member ? (
                       <button className="ghost-button" type="button" onClick={() => onRequestJoin(group.id)} disabled={loading}>
-                        Request Join
+                        Request to join
                       </button>
                     ) : null}
                   </div>
@@ -2065,11 +2582,11 @@ function GroupsPage({
               <h3>Members</h3>
               <div className="mini-list">
                 {selectedGroupMembers.length === 0 ? (
-                  <p className="muted">No members loaded.</p>
+                  <p className="muted">No members yet.</p>
                 ) : (
                   selectedGroupMembers.map((member) => (
                     <div className="mini-user" key={String(member.group_id) + "-" + String(member.user_id)}>
-                      <span className="avatar tiny">{String(member.first_name?.[0] || "U").toUpperCase()}</span>
+                      <Avatar user={member} className="tiny" />
                       <span>{member.display_name}</span>
                       <span className="muted">{member.role}</span>
                     </div>
@@ -2083,7 +2600,7 @@ function GroupsPage({
                 <h3>Invite someone</h3>
                 <form className="tool-form" onSubmit={onInviteUser}>
                   <input value={groupInviteLogin} onChange={(event) => onGroupInviteLoginChange(event.target.value)} placeholder="Username or email" />
-                  <button type="submit" disabled={loading}>Send invite</button>
+                  <button className="primary-button" type="submit" disabled={loading}>Send invite</button>
                 </form>
               </section>
             ) : null}
@@ -2092,31 +2609,30 @@ function GroupsPage({
               <section className="group-section">
                 <div className="feed-header">
                   <h3>Group posts</h3>
-                  <button className="ghost-button" type="button" onClick={onRefreshGroupPosts} disabled={loading}>Refresh</button>
                 </div>
                 <form className="tool-form" onSubmit={onCreateGroupPost}>
                   <textarea name="content" value={groupPostForm.content} onChange={onGroupPostChange} rows="3" placeholder="Share something with the group" />
                   <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onGroupPostChange} />
-                  <button type="submit" disabled={loading}>Create group post</button>
+                  <button className="primary-button" type="submit" disabled={loading}>Create group post</button>
                 </form>
                 <div className="feed-list">
                   {selectedGroupPosts.length === 0 ? (
-                    <p className="muted">No group posts yet.</p>
+                    <p className="muted">No posts yet.</p>
                   ) : (
                     selectedGroupPosts.map((post) => (
                       <article className="post-card" key={post.id}>
                         <header className="post-header">
-                          <span className="avatar small">{String((post.author_name || "U")[0] || "U").toUpperCase()}</span>
+                          <Avatar user={postAvatarUser(post, currentUser)} className="small" />
                           <div>
-                            <strong>{post.author_name || ("User #" + post.user_id)}</strong>
-                            <p>{post.created_at}</p>
+                            <strong>{postAuthorLabel(post, currentUser)}</strong>
+                            <p>{formatDate(post.created_at)}</p>
                           </div>
                         </header>
                         <p className="post-content">{post.content}</p>
                         {post.image_url ? <img className="post-image" src={post.image_url} alt="" /> : null}
                         <footer className="post-footer post-actions">
                           <div className="button-row">
-                            <span>Group Post #{post.id}</span>
+                            <span>Group post</span>
                             <button className="ghost-button" type="button" onClick={() => onToggleGroupPostComments(post.id)} disabled={Boolean(groupPostCommentLoading[post.id])}>
                               {groupPostOpenComments[post.id] ? "Hide comments" : "Comments"}
                             </button>
@@ -2130,14 +2646,15 @@ function GroupsPage({
                           <section className="post-comments">
                             <div className="comment-list">
                               {(groupPostCommentsByPost[post.id] || []).length === 0 ? (
-                                <p className="muted">No comments yet. Be the first to reply.</p>
+                                <p className="muted">No comments yet.</p>
                               ) : (
                                 (groupPostCommentsByPost[post.id] || []).map((comment) => (
                                   <div className="comment-card" key={comment.id}>
-                                    <strong>{comment.author_name || ("User #" + comment.user_id)}</strong>
+                                    <Avatar user={commentAvatarUser(comment, currentUser)} className="tiny" />
+                                    <strong>{commentAuthorLabel(comment)}</strong>
                                     <p>{comment.content || "Image comment"}</p>
                                     {comment.image_url ? <img className="post-image" src={comment.image_url} alt="" /> : null}
-                                    <span>{comment.created_at}</span>
+                                    <span>{formatDate(comment.created_at)}</span>
                                   </div>
                                 ))
                               )}
@@ -2146,7 +2663,7 @@ function GroupsPage({
                               <textarea name="content" value={(groupPostCommentDrafts[post.id] || { content: "", image_file: null }).content} onChange={(event) => onGroupPostCommentDraftChange(post.id, event)} rows="3" placeholder="Write a comment" />
                               <div className="comment-form-actions">
                                 <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={(event) => onGroupPostCommentDraftChange(post.id, event)} />
-                                <button type="submit" disabled={loading}>Add comment</button>
+                                <button className="primary-button" type="submit" disabled={loading}>Add comment</button>
                               </div>
                               {(groupPostCommentDrafts[post.id] || { image_file: null }).image_file ? <p className="inline-note">Attached: {(groupPostCommentDrafts[post.id] || { image_file: null }).image_file.name}</p> : null}
                             </form>
@@ -2166,7 +2683,7 @@ function GroupsPage({
                   <input name="title" value={groupEventForm.title} onChange={onGroupEventChange} placeholder="Event title" />
                   <textarea name="description" value={groupEventForm.description} onChange={onGroupEventChange} rows="2" placeholder="Event description" />
                   <input name="event_time" type="datetime-local" value={groupEventForm.event_time} onChange={onGroupEventChange} />
-                  <button type="submit" disabled={loading}>Create event</button>
+                  <button className="primary-button" type="submit" disabled={loading}>Create event</button>
                 </form>
                 <div className="event-list">
                   {selectedGroupEvents.length === 0 ? (
@@ -2176,11 +2693,11 @@ function GroupsPage({
                       <article className="event-card" key={event.id}>
                         <div className="card-title-row">
                           <strong>{event.title}</strong>
-                          <span className="muted">{new Date(event.event_time).toLocaleString()}</span>
+                          <span className="muted">{formatDate(event.event_time)}</span>
                         </div>
                         <p>{event.description || "No description."}</p>
                         <div className="button-row">
-                          <button type="button" onClick={() => onRespondEvent(event.id, "going")} disabled={loading}>Going</button>
+                          <button className="primary-button" type="button" onClick={() => onRespondEvent(event.id, "going")} disabled={loading}>Going</button>
                           <button className="ghost-button" type="button" onClick={() => onRespondEvent(event.id, "not_going")} disabled={loading}>Not going</button>
                           {event.my_response ? <span className="event-response">You: {event.my_response}</span> : null}
                         </div>
@@ -2195,17 +2712,16 @@ function GroupsPage({
               <section className="group-section">
                 <div className="feed-header">
                   <h3>Group chat</h3>
-                  <button className="ghost-button" type="button" onClick={onRefreshGroupChat} disabled={loading}>Refresh</button>
                 </div>
                 <div className="chat-thread group-chat-thread">
                   {groupMessages.length === 0 ? (
-                    <p className="muted">No group messages yet.</p>
+                    <p className="muted">No messages yet.</p>
                   ) : (
                     groupMessages.map((message) => (
                       <div className="chat-message" key={message.id}>
-                        <strong>{message.sender_name || ("User #" + message.sender_id)}</strong>
+                        <strong>{message.sender_name || "Unknown user"}</strong>
                         <p>{message.content}</p>
-                        <span>{message.created_at}</span>
+                        <span>{formatDate(message.created_at)}</span>
                       </div>
                     ))
                   )}
@@ -2218,86 +2734,78 @@ function GroupsPage({
                     rows="3"
                     placeholder="Send a message to the whole group"
                   />
-                  <button type="submit" disabled={loading}>Send group message</button>
+                  <button className="primary-button" type="submit" disabled={loading}>Send group message</button>
                 </form>
               </section>
             ) : null}
 
-            {selectedGroup.is_creator ? (
+            {selectedGroup.is_creator && relevantJoinRequests.length > 0 ? (
               <section className="group-section">
-                <h3>Join Requests</h3>
-                {relevantJoinRequests.length === 0 ? (
-                  <p className="muted">No pending join requests for this group.</p>
-                ) : (
-                  <div className="request-list">
-                    {relevantJoinRequests.map((request) => (
-                      <div className="mini-request" key={request.id}>
-                        <p>{request.requester_name} wants to join.</p>
-                        <div className="button-row">
-                          <button type="button" onClick={() => onJoinRequestDecision(request.id, "accept")} disabled={loading}>Accept</button>
-                          <button className="ghost-button" type="button" onClick={() => onJoinRequestDecision(request.id, "reject")} disabled={loading}>Reject</button>
-                        </div>
+                <h3>Requests</h3>
+                <div className="request-list">
+                  {relevantJoinRequests.map((request) => (
+                    <div className="mini-request" key={request.id}>
+                      <p>{request.requester_name} wants to join.</p>
+                      <div className="button-row">
+                <button className="primary-button" type="button" onClick={() => onJoinRequestDecision(request.id, "accept")} disabled={loading}>Accept</button>
+                        <button className="ghost-button" type="button" onClick={() => onJoinRequestDecision(request.id, "reject")} disabled={loading}>Reject</button>
                       </div>
-                    ))}
-                  </div>
-                )}
+                    </div>
+                  ))}
+                </div>
               </section>
             ) : null}
           </article>
         ) : null}
       </section>
 
-      <aside className="right-rail">
-        <article className="side-card">
-          <div className="feed-header">
-            <div>
-              <p className="eyebrow">Invitations</p>
-              <h2>My Group Invites</h2>
-            </div>
-            <button className="ghost-button" type="button" onClick={onRefreshInvitations} disabled={loading}>Refresh</button>
-          </div>
-          {groupInvitations.length === 0 ? (
-            <p className="muted">No pending invitations.</p>
-          ) : (
+      {hasGroupSideWork ? (
+        <aside className="right-rail">
+          {groupInvitations.length > 0 ? (
+            <article className="side-card">
+              <div className="feed-header">
+                <div>
+                  <p className="eyebrow">Invitations</p>
+                  <h2>Invites</h2>
+                </div>
+              </div>
             <div className="request-list">
               {groupInvitations.map((invitation) => (
                 <div className="mini-request" key={invitation.id}>
                   <p>{invitation.inviter_name} invited you to {invitation.group_title}.</p>
                   <div className="button-row">
-                    <button type="button" onClick={() => onInvitationDecision(invitation.id, "accept")} disabled={loading}>Accept</button>
+                    <button className="primary-button" type="button" onClick={() => onInvitationDecision(invitation.id, "accept")} disabled={loading}>Accept</button>
                     <button className="ghost-button" type="button" onClick={() => onInvitationDecision(invitation.id, "reject")} disabled={loading}>Reject</button>
                   </div>
                 </div>
               ))}
             </div>
-          )}
-        </article>
+            </article>
+          ) : null}
 
-        <article className="side-card">
-          <div className="feed-header">
-            <div>
-              <p className="eyebrow">Owner Tools</p>
-              <h2>All Join Requests</h2>
-            </div>
-            <button className="ghost-button" type="button" onClick={onRefreshJoinRequests} disabled={loading}>Refresh</button>
-          </div>
-          {groupJoinRequests.length === 0 ? (
-            <p className="muted">No pending requests across your groups.</p>
-          ) : (
+          {groupJoinRequests.length > 0 ? (
+            <article className="side-card">
+              <div className="feed-header">
+                <div>
+                  <p className="eyebrow">Owner tools</p>
+                  <h2>Requests</h2>
+                </div>
+              </div>
             <div className="request-list">
               {groupJoinRequests.map((request) => (
                 <div className="mini-request" key={request.id}>
                   <p>{request.requester_name} wants to join {request.group_title}.</p>
                   <div className="button-row">
-                    <button type="button" onClick={() => onJoinRequestDecision(request.id, "accept")} disabled={loading}>Accept</button>
+                    <button className="primary-button" type="button" onClick={() => onJoinRequestDecision(request.id, "accept")} disabled={loading}>Accept</button>
                     <button className="ghost-button" type="button" onClick={() => onJoinRequestDecision(request.id, "reject")} disabled={loading}>Reject</button>
                   </div>
                 </div>
               ))}
             </div>
-          )}
-        </article>
-      </aside>
+            </article>
+          ) : null}
+        </aside>
+      ) : null}
     </section>
   );
 }
@@ -2349,11 +2857,11 @@ function RegisterPage({ form, loading, onChange, onSubmit, onGoLogin }) {
   return (
     <form className="auth-form" onSubmit={onSubmit}>
       <div>
-        <h2>Create account</h2>
-        <p>Use the same fields required by the project subject.</p>
+        <h2>Create your account</h2>
+        <p></p>
       </div>
 
-      <div className="form-grid">
+      <div className="form-grid register-grid">
         <label>
           Email
           <input name="email" type="email" value={form.email} onChange={onChange} required />
@@ -2390,35 +2898,43 @@ function RegisterPage({ form, loading, onChange, onSubmit, onGoLogin }) {
             required
           />
         </label>
-
-        <label>
-          Nickname
-          <input name="nickname" value={form.nickname} onChange={onChange} />
-        </label>
       </div>
 
-      <label>
-        Avatar URL
-        <input name="avatar_url" value={form.avatar_url} onChange={onChange} />
-      </label>
+      <section className="register-profile-section">
+        <div>
+          <h3>Profile details</h3>
+          <p className="inline-note">Optional now, easy to change later.</p>
+        </div>
+        <div className="form-grid register-grid">
+          <label>
+            Avatar Image
+            <input name="avatar_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onChange} />
+          </label>
 
-      <label>
-        About Me
-        <textarea name="about_me" value={form.about_me} onChange={onChange} rows="3" />
-      </label>
+          <label>
+            Avatar URL
+            <input name="avatar_url" value={form.avatar_url} onChange={onChange} />
+          </label>
 
-      <label className="switch-row">
-        <input
-          name="is_private"
-          type="checkbox"
-          checked={form.is_private}
-          onChange={onChange}
-        />
-        <span>Private profile</span>
-      </label>
+          <label>
+            Nickname
+            <input name="nickname" value={form.nickname} onChange={onChange} />
+          </label>
 
-      <button type="submit" disabled={loading}>
-        Create Account
+          <label>
+            About Me
+            <textarea name="about_me" value={form.about_me} onChange={onChange} rows="3" />
+          </label>
+
+          <label className="checkbox-row">
+            <input name="is_private" type="checkbox" checked={Boolean(form.is_private)} onChange={onChange} />
+            <span>Private profile</span>
+          </label>
+        </div>
+      </section>
+
+      <button className="primary-button" type="submit" disabled={loading}>
+        Create account
       </button>
       <button className="text-button" type="button" onClick={onGoLogin}>
         Already have an account? Login
@@ -2432,7 +2948,7 @@ function LoginPage({ form, loading, onChange, onSubmit, onGoRegister }) {
     <form className="auth-form compact" onSubmit={onSubmit}>
       <div>
         <h2>Welcome back</h2>
-        <p>Log in with email or nickname. The backend creates your session cookie.</p>
+        <p></p>
       </div>
 
       <label>
@@ -2451,7 +2967,7 @@ function LoginPage({ form, loading, onChange, onSubmit, onGoRegister }) {
         />
       </label>
 
-      <button type="submit" disabled={loading}>
+      <button className="primary-button" type="submit" disabled={loading}>
         Login
       </button>
       <button className="text-button" type="button" onClick={onGoRegister}>
@@ -2463,75 +2979,37 @@ function LoginPage({ form, loading, onChange, onSubmit, onGoRegister }) {
 
 function HomePage({
   currentUser,
-  status,
   postForm,
   feed,
   followTargetLogin,
-  inspectUserLogin,
   pendingRequests,
-  networkFollowers,
-  networkFollowing,
   myFollowers,
   myFollowing,
-  chatForm,
-  chatMessages,
-  commentsByPost,
-  openComments,
-  commentDrafts,
-  commentLoading,
-  isChatConnected,
   loading,
   onPostChange,
-  onCommentDraftChange,
-  onChatChange,
   onCreatePost,
-  onCreateInlineComment,
   onDeletePost,
-  onToggleComments,
-  onLoadFeed,
-  onLoadChat,
-  onSendChat,
+  onOpenPost,
+  onOpenFollowers,
+  onOpenFollowing,
   onFollowTargetChange,
-  onInspectUserChange,
-  onSendFollow,
-  onUnfollow,
-  onLoadRequests,
+  onFindProfile,
   onRequestDecision,
-  onLoadFollowers,
-  onLoadFollowing,
-  onOpenChatWithUser,
+  onOpenProfile,
 }) {
   return (
     <section className="social-layout">
       <aside className="left-rail">
-        <ProfileCard user={currentUser} />
-        <div className="side-card">
-          <h3>At a glance</h3>
-          <div className="stats-grid">
-            <span>
-              <strong>{myFollowers.length}</strong>
-              Followers
-            </span>
-            <span>
-              <strong>{myFollowing.length}</strong>
-              Following
-            </span>
-          </div>
-        </div>
+        <ProfileCard
+          user={currentUser}
+          followersCount={myFollowers.length}
+          followingCount={myFollowing.length}
+          onOpenFollowers={() => onOpenFollowers(currentUser.id)}
+          onOpenFollowing={() => onOpenFollowing(currentUser.id)}
+        />
       </aside>
 
       <section className="feed-column">
-        <PageHero
-          eyebrow="Home"
-          title={`Good to see you, ${currentUser.first_name}.`}
-          subtitle="Your feed, follow activity, private messages, groups, and comments now live in one shared dashboard."
-          stats={[
-            { label: "Followers", value: myFollowers.length },
-            { label: "Following", value: myFollowing.length },
-            { label: "Feed posts", value: feed.length },
-          ]}
-        />
-        <StatusPill status={status} />
         <PostComposer
           user={currentUser}
           form={postForm}
@@ -2542,79 +3020,56 @@ function HomePage({
         <div className="feed-header">
           <div>
             <p className="eyebrow">Timeline</p>
-            <h2>Community feed</h2>
+            <h2>Feed</h2>
           </div>
-          <button className="ghost-button" onClick={onLoadFeed} disabled={loading} type="button">
-            Refresh Feed
-          </button>
         </div>
         <FeedList
           posts={feed}
           currentUser={currentUser}
           onDeletePost={onDeletePost}
           loading={loading}
-          commentsByPost={commentsByPost}
-          openComments={openComments}
-          commentDrafts={commentDrafts}
-          commentLoading={commentLoading}
-          onToggleComments={onToggleComments}
-          onCommentDraftChange={onCommentDraftChange}
-          onCreateInlineComment={onCreateInlineComment}
+          onOpenPost={onOpenPost}
         />
       </section>
 
       <aside className="right-rail">
         <FollowPanel
           followTargetLogin={followTargetLogin}
-          inspectUserLogin={inspectUserLogin}
           pendingRequests={pendingRequests}
-          networkFollowers={networkFollowers}
-          networkFollowing={networkFollowing}
           myFollowing={myFollowing}
-          chatForm={chatForm}
-          chatMessages={chatMessages}
-          isChatConnected={isChatConnected}
           loading={loading}
-          onChatChange={onChatChange}
-          onLoadChat={onLoadChat}
-          onSendChat={onSendChat}
           onFollowTargetChange={onFollowTargetChange}
-          onInspectUserChange={onInspectUserChange}
-          onSendFollow={onSendFollow}
-          onUnfollow={onUnfollow}
-          onLoadRequests={onLoadRequests}
+          onFindProfile={onFindProfile}
           onRequestDecision={onRequestDecision}
-          onLoadFollowers={onLoadFollowers}
-          onLoadFollowing={onLoadFollowing}
-          onOpenChatWithUser={onOpenChatWithUser}
+          onOpenProfile={onOpenProfile}
         />
       </aside>
     </section>
   );
 }
 
-
-function ProfileCard({ user }) {
+function ProfileCard({ user, followersCount = 0, followingCount = 0, onOpenFollowers, onOpenFollowing }) {
   return (
     <article className="profile-card">
       <div className="cover" />
       <div className="profile-body">
-        <span className="avatar profile-avatar">{initials(user)}</span>
-        <h2>{displayName(user)}</h2>
-        <p>{user.about_me || "No bio yet."}</p>
+        <div className="profile-main">
+          <Avatar user={user} className="profile-avatar" />
+          <div>
+            <h2>{displayName(user)}</h2>
+            <span className="visibility-pill">{user.is_private ? "Private profile" : "Public profile"}</span>
+          </div>
+        </div>
+        <p className="profile-bio">{user.about_me || "No bio yet."}</p>
         <dl className="profile-meta">
-          <div>
-            <dt>User ID</dt>
-            <dd>{user.id}</dd>
-          </div>
-          <div>
-            <dt>Profile</dt>
-            <dd>{user.is_private ? "Private" : "Public"}</dd>
-          </div>
-          <div>
-            <dt>Email</dt>
-            <dd>{user.email}</dd>
-          </div>
+          <button type="button" onClick={onOpenFollowers}>
+            <dt>Followers</dt>
+            <dd>{followersCount}</dd>
+          </button>
+          <button type="button" onClick={onOpenFollowing}>
+            <dt>Following</dt>
+            <dd>{followingCount}</dd>
+          </button>
         </dl>
       </div>
     </article>
@@ -2625,13 +3080,13 @@ function PostComposer({ user, form, loading, onChange, onSubmit }) {
   return (
     <form className="composer-card" onSubmit={onSubmit}>
       <div className="composer-top">
-        <span className="avatar">{initials(user)}</span>
+        <Avatar user={user} />
         <textarea
           name="content"
           value={form.content}
           onChange={onChange}
           rows="3"
-          placeholder={`What is happening, ${user.first_name}?`}
+          placeholder="What's on your mind?"
         />
       </div>
       <div className="composer-tools composer-stack">
@@ -2649,7 +3104,7 @@ function PostComposer({ user, form, loading, onChange, onSubmit }) {
             placeholder="Comma-separated follower usernames or emails"
           />
         ) : null}
-        <button type="submit" disabled={loading}>
+        <button className="primary-button" type="submit" disabled={loading}>
           Post
         </button>
       </div>
@@ -2663,93 +3118,80 @@ function FeedList({
   currentUser,
   onDeletePost,
   loading,
-  commentsByPost = {},
-  openComments = {},
-  commentDrafts = {},
-  commentLoading = {},
-  onToggleComments,
-  onCommentDraftChange,
-  onCreateInlineComment,
+  onOpenPost,
 }) {
   if (!posts.length) {
     return (
       <article className="empty-feed">
-        <h3>No posts yet</h3>
-        <p>Create a post or follow someone with public/followers posts to test the feed.</p>
+        <h3>No posts yet.</h3>
       </article>
     );
   }
 
-  const supportsComments = Boolean(onToggleComments && onCommentDraftChange && onCreateInlineComment);
-
   return (
     <div className="feed-list">
       {posts.map((post) => (
-        <article className="post-card" key={post.id}>
+        <article
+          className="post-card clickable-post"
+          key={post.id}
+          role="button"
+          tabIndex="0"
+          onClick={() => onOpenPost?.(post.id)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onOpenPost?.(post.id);
+            }
+          }}
+        >
           <header className="post-header">
-            <span className="avatar small">U{post.user_id}</span>
+            <Avatar user={postAvatarUser(post, currentUser)} className="small" />
             <div>
-              <strong>User #{post.user_id}</strong>
-              <p>{post.created_at} - {post.privacy}</p>
+              <strong>{postAuthorLabel(post, currentUser)}</strong>
+              <p>{formatDate(post.created_at)} - {post.privacy || "Public post"}</p>
             </div>
           </header>
           <p className="post-content">{post.content}</p>
           {post.image_url ? <img className="post-image" src={post.image_url} alt="" /> : null}
           <footer className="post-footer post-actions">
             <div className="button-row">
-              <span>Post #{post.id}</span>
-              {supportsComments ? (
-                <button
-                  className="ghost-button"
-                  type="button"
-                  onClick={() => onToggleComments(post.id)}
-                  disabled={Boolean(commentLoading[post.id])}
-                >
-                  {openComments[post.id] ? "Hide comments" : "Comments"}
-                </button>
-              ) : null}
-              {commentLoading[post.id] ? <span className="muted">Loading...</span> : null}
+              <span>{post.privacy || "Public post"}</span>
+              <span className="muted">View discussion</span>
             </div>
             {post.user_id === currentUser.id ? (
               <button
                 className="text-button danger"
                 type="button"
-                onClick={() => onDeletePost(post.id)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onDeletePost(post.id);
+                }}
                 disabled={loading}
               >
                 Delete
               </button>
             ) : null}
           </footer>
-          {supportsComments && openComments[post.id] ? (
-            <PostComments
-              postID={post.id}
-              comments={commentsByPost[post.id] || []}
-              draft={commentDrafts[post.id] || { content: "", image_file: null }}
-              loading={loading}
-              onDraftChange={onCommentDraftChange}
-              onSubmit={onCreateInlineComment}
-            />
-          ) : null}
         </article>
       ))}
     </div>
   );
 }
 
-function PostComments({ postID, comments, draft, loading, onDraftChange, onSubmit }) {
+function PostComments({ postID, comments, currentUser, draft, loading, onDraftChange, onSubmit }) {
   return (
     <section className="post-comments">
       <div className="comment-list">
         {comments.length === 0 ? (
-          <p className="muted">No comments yet. Be the first to reply.</p>
+          <p className="muted">No comments yet.</p>
         ) : (
           comments.map((comment) => (
             <div className="comment-card" key={comment.id}>
-              <strong>User #{comment.user_id}</strong>
+              <Avatar user={commentAvatarUser(comment, currentUser)} className="tiny" />
+              <strong>{commentAuthorLabel(comment)}</strong>
               <p>{comment.content || "Image comment"}</p>
               {comment.image_url ? <img className="post-image" src={comment.image_url} alt="" /> : null}
-              <span>{comment.created_at}</span>
+              <span>{formatDate(comment.created_at)}</span>
             </div>
           ))
         )}
@@ -2770,7 +3212,7 @@ function PostComments({ postID, comments, draft, loading, onDraftChange, onSubmi
             accept="image/jpeg,image/png,image/gif"
             onChange={(event) => onDraftChange(postID, event)}
           />
-          <button type="submit" disabled={loading}>Add comment</button>
+          <button className="primary-button" type="submit" disabled={loading}>Add comment</button>
         </div>
         {draft.image_file ? <p className="inline-note">Attached: {draft.image_file.name}</p> : null}
       </form>
@@ -2780,155 +3222,73 @@ function PostComments({ postID, comments, draft, loading, onDraftChange, onSubmi
 
 function FollowPanel({
   followTargetLogin,
-  inspectUserLogin,
   pendingRequests,
-  networkFollowers,
-  networkFollowing,
   myFollowing,
-  chatForm,
-  chatMessages,
-  isChatConnected,
   loading,
-  onChatChange,
-  onLoadChat,
-  onSendChat,
   onFollowTargetChange,
-  onInspectUserChange,
-  onSendFollow,
-  onUnfollow,
-  onLoadRequests,
+  onFindProfile,
   onRequestDecision,
-  onLoadFollowers,
-  onLoadFollowing,
-  onOpenChatWithUser,
+  onOpenProfile,
 }) {
   return (
     <div className="tools-stack">
-      <article className="side-card">
-        <h3>Follow by username</h3>
-        <form className="tool-form" onSubmit={onSendFollow}>
-          <input
-            value={followTargetLogin}
-            onChange={(event) => onFollowTargetChange(event.target.value)}
-            placeholder="Username or email"
-          />
-          <div className="button-row">
-            <button type="submit" disabled={loading}>Follow</button>
-            <button className="ghost-button" type="button" onClick={onUnfollow} disabled={loading}>
-              Unfollow
-            </button>
-          </div>
-        </form>
-      </article>
-
-      <article className="side-card">
-        <div className="card-title-row">
-          <h3>Requests</h3>
-          <button className="text-button" type="button" onClick={onLoadRequests} disabled={loading}>
-            Load
-          </button>
+      <article className="side-card people-card">
+        <div>
+          <p className="eyebrow">People</p>
+          <h3>Connections</h3>
         </div>
-        {pendingRequests.length === 0 ? (
-          <p className="muted">No pending requests loaded.</p>
-        ) : (
-          <div className="request-list">
-            {pendingRequests.map((request) => (
-              <div className="mini-request" key={request.id}>
-                <p>User #{request.requester_id} wants to follow you.</p>
-                <div className="button-row">
-                  <button
-                    type="button"
-                    onClick={() => onRequestDecision(request.id, "accept")}
-                    disabled={loading}
-                  >
-                    Accept
-                  </button>
-                  <button
-                    className="ghost-button"
-                    type="button"
-                    onClick={() => onRequestDecision(request.id, "reject")}
-                    disabled={loading}
-                  >
-                    Reject
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </article>
 
-      <article className="side-card">
-        <h3>Search connections</h3>
-        <form className="tool-form" onSubmit={onLoadFollowers}>
-          <input
-            value={inspectUserLogin}
-            onChange={(event) => onInspectUserChange(event.target.value)}
-            placeholder="Username or email"
-          />
-          <div className="button-row">
-            <button type="submit" disabled={loading}>Followers</button>
-            <button className="ghost-button" type="button" onClick={onLoadFollowing} disabled={loading}>
-              Following
-            </button>
-          </div>
-        </form>
-        <MiniUserList title="Followers" users={networkFollowers} />
-        <MiniUserList title="Following" users={networkFollowing} />
-      </article>
+        <section className="people-section">
+          <h4>Search users</h4>
+          <form className="tool-form" onSubmit={onFindProfile}>
+            <input
+              value={followTargetLogin}
+              onChange={(event) => onFollowTargetChange(event.target.value)}
+              placeholder="Username or email"
+            />
+            <div className="button-row">
+              <button className="primary-button" type="submit" disabled={loading}>View profile</button>
+            </div>
+          </form>
+        </section>
 
-      <article className="side-card">
-        <div className="card-title-row">
-          <h3>Your following</h3>
-        </div>
-        <MiniUserList title="Following" users={myFollowing} onSelectUser={onOpenChatWithUser} actionLabel="Chat" />
-      </article>
-
-      <article className="side-card">
-        <div className="card-title-row">
-          <h3>Inbox</h3>
-          <span className={isChatConnected ? "chat-badge online" : "chat-badge offline"}>
-            {isChatConnected ? "Live" : "Offline"}
-          </span>
-        </div>
-        <form className="tool-form" onSubmit={onLoadChat}>
-          <input
-            name="target_login"
-            value={chatForm.target_login}
-            onChange={onChatChange}
-            placeholder="Username or email"
-          />
-          <div className="button-row">
-            <button type="submit" disabled={loading}>Open chat</button>
-          </div>
-        </form>
-
-        <div className="chat-thread">
-          {chatMessages.length === 0 ? (
-            <p className="muted">No chat loaded yet. You can only message users you follow.</p>
+        <section className="people-section">
+          <h4>Requests</h4>
+          {pendingRequests.length === 0 ? (
+            <p className="muted">No requests.</p>
           ) : (
-            chatMessages.map((message) => (
-              <div className="chat-message" key={message.id}>
-                <strong>{message.sender_id === Number(chatForm.target_user_id) ? "Them" : "You"}</strong>
-                <p>{message.content}</p>
-                <span>{message.created_at}</span>
-              </div>
-            ))
+            <div className="request-list">
+              {pendingRequests.map((request) => (
+                <div className="mini-request" key={request.id}>
+                  <p>{request.requester_name || request.nickname || request.email || "Someone"} wants to follow you.</p>
+                  <div className="button-row">
+                    <button
+                      className="primary-button"
+                      type="button"
+                      onClick={() => onRequestDecision(request.id, "accept")}
+                      disabled={loading}
+                    >
+                      Accept
+                    </button>
+                    <button
+                      className="ghost-button"
+                      type="button"
+                      onClick={() => onRequestDecision(request.id, "reject")}
+                      disabled={loading}
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
-        </div>
+        </section>
 
-        <form className="tool-form" onSubmit={onSendChat}>
-          <textarea
-            name="content"
-            value={chatForm.content}
-            onChange={onChatChange}
-            rows="3"
-            placeholder="Send a private message"
-          />
-          <div className="button-row">
-            <button type="submit" disabled={loading}>Send</button>
-          </div>
-        </form>
+        <section className="people-section">
+          <h4>Following</h4>
+          <MiniUserList title="Following" users={myFollowing} onSelectUser={(user) => onOpenProfile(user.id)} actionLabel="View" />
+        </section>
       </article>
     </div>
   );
@@ -2939,12 +3299,12 @@ function MiniUserList({ title, users, onSelectUser, actionLabel = "Open" }) {
     <div className="mini-list">
       <h4>{title}</h4>
       {users.length === 0 ? (
-        <p className="muted">Nothing loaded.</p>
+        <p className="muted">No users yet.</p>
       ) : (
         users.map((user) => (
           <div className="mini-user" key={`${title}-${user.id}`}>
-            <span className="avatar tiny">{String(user.first_name?.[0] || "U").toUpperCase()}</span>
-            <span>#{user.id} {user.nickname || user.email}</span>
+            <Avatar user={user} className="tiny" />
+            <span>{userLabel(user)}</span>
             {onSelectUser ? (
               <button className="text-button" type="button" onClick={() => onSelectUser(user)}>
                 {actionLabel}
@@ -2956,10 +3316,4 @@ function MiniUserList({ title, users, onSelectUser, actionLabel = "Open" }) {
     </div>
   );
 }
-
-
-
-
-
-
 

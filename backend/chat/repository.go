@@ -55,6 +55,39 @@ func (r *Repository) GetByID(id int64) (*PrivateMessage, error) {
 }
 
 func (r *Repository) ListBetweenUsers(userID, otherUserID int64) ([]*PrivateMessage, error) {
+	return r.ListBetweenUsersPage(userID, otherUserID, 0, 0)
+}
+
+func (r *Repository) ListBetweenUsersPage(userID, otherUserID int64, limit, offset int) ([]*PrivateMessage, error) {
+	if limit <= 0 {
+		return r.listAllBetweenUsers(userID, otherUserID)
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	rows, err := r.db.Query(`
+		SELECT id, sender_id, receiver_id, content, created_at, COALESCE(read_at, '')
+		FROM (
+			SELECT id, sender_id, receiver_id, content, created_at, read_at
+			FROM private_messages
+			WHERE
+				(sender_id = ? AND receiver_id = ?)
+				OR (sender_id = ? AND receiver_id = ?)
+			ORDER BY created_at DESC, id DESC
+			LIMIT ? OFFSET ?
+		)
+		ORDER BY created_at ASC, id ASC
+	`, userID, otherUserID, otherUserID, userID, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list private messages: %w", err)
+	}
+	defer rows.Close()
+
+	return scanPrivateMessages(rows)
+}
+
+func (r *Repository) listAllBetweenUsers(userID, otherUserID int64) ([]*PrivateMessage, error) {
 	rows, err := r.db.Query(`
 		SELECT id, sender_id, receiver_id, content, created_at, COALESCE(read_at, '')
 		FROM private_messages
@@ -68,6 +101,10 @@ func (r *Repository) ListBetweenUsers(userID, otherUserID int64) ([]*PrivateMess
 	}
 	defer rows.Close()
 
+	return scanPrivateMessages(rows)
+}
+
+func scanPrivateMessages(rows *sql.Rows) ([]*PrivateMessage, error) {
 	var messages []*PrivateMessage
 	for rows.Next() {
 		message := &PrivateMessage{}

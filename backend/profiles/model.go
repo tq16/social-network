@@ -30,4 +30,5 @@ type UpdateProfileRequest struct {
 	Nickname  string `json:"nickname"`
 	AboutMe   string `json:"about_me"`
 	AvatarURL string `json:"avatar_url"`
+	IsPrivate *bool  `json:"is_private"`
 }

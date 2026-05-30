@@ -11,19 +11,22 @@ import (
 	"social-network/backend/auth"
 	"social-network/backend/notifications"
 	"social-network/backend/users"
+	ws "social-network/backend/websocket"
 )
 
 type Handler struct {
 	Follows       *Repository
 	Users         *users.Repository
 	Notifications *notifications.Repository
+	Hub           *ws.Hub
 }
 
-func NewHandler(followRepo *Repository, userRepo *users.Repository, notificationRepo *notifications.Repository) *Handler {
+func NewHandler(followRepo *Repository, userRepo *users.Repository, notificationRepo *notifications.Repository, hub *ws.Hub) *Handler {
 	return &Handler{
 		Follows:       followRepo,
 		Users:         userRepo,
 		Notifications: notificationRepo,
+		Hub:           hub,
 	}
 }
 
@@ -101,7 +104,7 @@ func (h *Handler) FollowUser(w http.ResponseWriter, r *http.Request) {
 		}
 
 		actorID := requester.ID
-		if err := h.Notifications.Create(notifications.CreateParams{
+		notification, err := h.Notifications.CreateWithResult(notifications.CreateParams{
 			RecipientID: targetUserID,
 			ActorID:     &actorID,
 			Type:        "follow_request",
@@ -109,16 +112,25 @@ func (h *Handler) FollowUser(w http.ResponseWriter, r *http.Request) {
 			Message:     actorDisplayName(requester) + " wants to follow you.",
 			EntityType:  "follow_request",
 			EntityID:    currentUserID,
-		}); err != nil {
+		})
+		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "failed to create notification")
 			return
 		}
+		h.sendNotification(notification)
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"message": "follow request sent",
 		"status":  "pending",
 	})
+}
+
+func (h *Handler) sendNotification(notification notifications.Notification) {
+	if h.Hub == nil {
+		return
+	}
+	h.Hub.SendNotification(notification.RecipientID, notification)
 }
 
 func (h *Handler) UnfollowUser(w http.ResponseWriter, r *http.Request) {
@@ -171,9 +183,20 @@ func (h *Handler) RejectRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListFollowers(w http.ResponseWriter, r *http.Request) {
+	currentUserID, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
 	userID, err := parseRouteID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+
+	if err := h.ensureCanViewNetwork(currentUserID, userID); err != nil {
+		handleFollowAccessError(w, err)
 		return
 	}
 
@@ -189,9 +212,20 @@ func (h *Handler) ListFollowers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ListFollowing(w http.ResponseWriter, r *http.Request) {
+	currentUserID, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
 	userID, err := parseRouteID(r, "id")
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+
+	if err := h.ensureCanViewNetwork(currentUserID, userID); err != nil {
+		handleFollowAccessError(w, err)
 		return
 	}
 
@@ -226,6 +260,48 @@ func (h *Handler) ResolveUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"user": user,
 	})
+}
+
+var (
+	errPrivateProfile = errors.New("this profile is private")
+	errUserNotFound   = errors.New("user not found")
+)
+
+func (h *Handler) ensureCanViewNetwork(currentUserID, targetUserID int64) error {
+	if currentUserID == targetUserID {
+		return nil
+	}
+
+	targetUser, err := h.Users.GetByID(targetUserID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errUserNotFound
+		}
+		return err
+	}
+	if !targetUser.IsPrivate {
+		return nil
+	}
+
+	isFollowing, err := h.Follows.IsFollowing(currentUserID, targetUserID)
+	if err != nil {
+		return err
+	}
+	if !isFollowing {
+		return errPrivateProfile
+	}
+	return nil
+}
+
+func handleFollowAccessError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errPrivateProfile):
+		writeJSONError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, errUserNotFound):
+		writeJSONError(w, http.StatusNotFound, err.Error())
+	default:
+		writeJSONError(w, http.StatusInternalServerError, "failed to load users")
+	}
 }
 
 func (h *Handler) respondToFollowRequest(w http.ResponseWriter, r *http.Request, status string) {
