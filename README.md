@@ -1,6 +1,5 @@
 # Circle Social Network
 
-Circle is a Facebook-like social network built with a Go backend, SQLite, WebSockets, and a React frontend.
 
 ## Requirements
 
