@@ -3,6 +3,7 @@ package comments
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 type Repository struct {
@@ -32,14 +33,33 @@ func (r *Repository) Create(params CreateCommentParams) (*Comment, error) {
 
 func (r *Repository) GetByID(id int64) (*Comment, error) {
 	comment := &Comment{}
+	var nickname, firstName, lastName, email string
 	err := r.db.QueryRow(`
-		SELECT id, post_id, user_id, content, image_url, created_at, updated_at
-		FROM comments
-		WHERE id = ?
+		SELECT
+			c.id,
+			c.post_id,
+			c.user_id,
+			COALESCE(u.nickname, ''),
+			u.first_name,
+			u.last_name,
+			u.email,
+			COALESCE(u.avatar_url, ''),
+			c.content,
+			c.image_url,
+			c.created_at,
+			c.updated_at
+		FROM comments c
+		JOIN users u ON u.id = c.user_id
+		WHERE c.id = ?
 	`, id).Scan(
 		&comment.ID,
 		&comment.PostID,
 		&comment.UserID,
+		&nickname,
+		&firstName,
+		&lastName,
+		&email,
+		&comment.AuthorAvatarURL,
 		&comment.Content,
 		&comment.ImageURL,
 		&comment.CreatedAt,
@@ -52,6 +72,7 @@ func (r *Repository) GetByID(id int64) (*Comment, error) {
 		return nil, fmt.Errorf("get comment by id: %w", err)
 	}
 
+	comment.AuthorName = displayName(nickname, firstName, lastName, email)
 	return comment, nil
 }
 
@@ -65,10 +86,23 @@ func (r *Repository) ListByPostID(postID, viewerID int64) ([]*Comment, error) {
 	}
 
 	rows, err := r.db.Query(`
-		SELECT id, post_id, user_id, content, image_url, created_at, updated_at
-		FROM comments
-		WHERE post_id = ?
-		ORDER BY created_at ASC, id ASC
+		SELECT
+			c.id,
+			c.post_id,
+			c.user_id,
+			COALESCE(u.nickname, ''),
+			u.first_name,
+			u.last_name,
+			u.email,
+			COALESCE(u.avatar_url, ''),
+			c.content,
+			c.image_url,
+			c.created_at,
+			c.updated_at
+		FROM comments c
+		JOIN users u ON u.id = c.user_id
+		WHERE c.post_id = ?
+		ORDER BY c.created_at ASC, c.id ASC
 	`, postID)
 	if err != nil {
 		return nil, fmt.Errorf("list comments by post: %w", err)
@@ -119,10 +153,16 @@ func scanComments(rows *sql.Rows) ([]*Comment, error) {
 
 	for rows.Next() {
 		comment := &Comment{}
+		var nickname, firstName, lastName, email string
 		if err := rows.Scan(
 			&comment.ID,
 			&comment.PostID,
 			&comment.UserID,
+			&nickname,
+			&firstName,
+			&lastName,
+			&email,
+			&comment.AuthorAvatarURL,
 			&comment.Content,
 			&comment.ImageURL,
 			&comment.CreatedAt,
@@ -130,6 +170,7 @@ func scanComments(rows *sql.Rows) ([]*Comment, error) {
 		); err != nil {
 			return nil, fmt.Errorf("scan comment: %w", err)
 		}
+		comment.AuthorName = displayName(nickname, firstName, lastName, email)
 		comments = append(comments, comment)
 	}
 
@@ -138,4 +179,15 @@ func scanComments(rows *sql.Rows) ([]*Comment, error) {
 	}
 
 	return comments, rows.Err()
+}
+
+func displayName(nickname, firstName, lastName, email string) string {
+	if nickname != "" {
+		return nickname
+	}
+	name := strings.TrimSpace(firstName + " " + lastName)
+	if name != "" {
+		return name
+	}
+	return email
 }

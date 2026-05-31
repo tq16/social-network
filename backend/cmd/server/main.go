@@ -46,12 +46,12 @@ func main() {
 	hub := ws.NewHub()
 	hub.GroupMembers = groupRepo.ListMemberIDs
 	go hub.Run()
-	authHandler := auth.NewHandler(userRepo, sessionRepo, 7*24*time.Hour, hub)
-	followHandler := follow.NewHandler(followRepo, userRepo, notificationRepo)
-	groupHandler := groups.NewHandler(groupRepo, userRepo, notificationRepo)
+	uploadService := uploads.NewService(uploadDir)
+	authHandler := auth.NewHandler(userRepo, sessionRepo, 7*24*time.Hour, hub, uploadService)
+	followHandler := follow.NewHandler(followRepo, userRepo, notificationRepo, hub)
+	groupHandler := groups.NewHandler(groupRepo, userRepo, notificationRepo, hub)
 	notificationHandler := notifications.NewHandler(notificationRepo)
 	authMiddleware := auth.NewMiddleware(sessionRepo)
-	uploadService := uploads.NewService(uploadDir)
 	groupPostRepo := groupposts.NewRepository(database)
 	groupPostHandler := groupposts.NewHandler(groupPostRepo, groupRepo, uploadService)
 	postRepo := posts.NewRepository(database)
@@ -59,7 +59,7 @@ func main() {
 	commentRepo := comments.NewRepository(database)
 	commentHandler := &comments.Handler{Comments: commentRepo, Uploads: uploadService}
 	profileRepo := profiles.NewRepository(database)
-	profileHandler := &profiles.Handler{Profiles: profileRepo}
+	profileHandler := &profiles.Handler{Profiles: profileRepo, Uploads: uploadService}
 	chatRepo := chat.NewRepository(database)
 	chatHandler := chat.NewHandler(chatRepo, followRepo, userRepo, groupRepo, hub)
 
@@ -80,8 +80,8 @@ func main() {
 	mux.Handle("POST /follow-requests/{id}/accept", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.AcceptRequest)))
 	mux.Handle("POST /follow-requests/{id}/reject", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.RejectRequest)))
 	mux.Handle("GET /users/lookup", http.HandlerFunc(followHandler.ResolveUser))
-	mux.Handle("GET /users/{id}/followers", http.HandlerFunc(followHandler.ListFollowers))
-	mux.Handle("GET /users/{id}/following", http.HandlerFunc(followHandler.ListFollowing))
+	mux.Handle("GET /users/{id}/followers", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.ListFollowers)))
+	mux.Handle("GET /users/{id}/following", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.ListFollowing)))
 
 	mux.Handle("GET /groups", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.ListGroups)))
 	mux.Handle("GET /groups/mine", authMiddleware.RequireAuth(http.HandlerFunc(groupHandler.ListMyGroups)))

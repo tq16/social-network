@@ -9,6 +9,7 @@ const (
 	TypePrivateMessage = "private_message"
 	TypeGroupMessage   = "group_message"
 	TypeNotification   = "notification"
+	TypeSocialUpdate   = "social_update"
 	TypeStatusUpdate   = "status_update"
 )
 
@@ -75,7 +76,7 @@ func (h *Hub) Run() {
 					h.sendToUser(memberID, msg)
 				}
 
-			case TypeNotification:
+			case TypeNotification, TypeSocialUpdate:
 				if msg.ToID != nil {
 					h.sendToUser(*msg.ToID, msg)
 				}
@@ -128,6 +129,18 @@ func (h *Hub) SendNotification(toUserID int64, payload any) {
 	}
 	h.broadcast <- &Message{
 		Type:    TypeNotification,
+		ToID:    &toUserID,
+		Payload: data,
+	}
+}
+
+func (h *Hub) SendSocialUpdate(toUserID int64, payload any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	h.broadcast <- &Message{
+		Type:    TypeSocialUpdate,
 		ToID:    &toUserID,
 		Payload: data,
 	}

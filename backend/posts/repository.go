@@ -59,12 +59,32 @@ func (r *Repository) Create(userID int64, req CreatePostRequest) (*Post, error) 
 
 func (r *Repository) GetByID(id int64) (*Post, error) {
 	post := &Post{}
+	var nickname, firstName, lastName, email string
 	err := r.db.QueryRow(`
-		SELECT id, user_id, content, image_url, privacy, created_at, updated_at
-		FROM posts WHERE id = ?
+		SELECT
+			p.id,
+			p.user_id,
+			COALESCE(u.nickname, ''),
+			u.first_name,
+			u.last_name,
+			u.email,
+			COALESCE(u.avatar_url, ''),
+			p.content,
+			p.image_url,
+			p.privacy,
+			p.created_at,
+			p.updated_at
+		FROM posts p
+		JOIN users u ON u.id = p.user_id
+		WHERE p.id = ?
 	`, id).Scan(
 		&post.ID,
 		&post.UserID,
+		&nickname,
+		&firstName,
+		&lastName,
+		&email,
+		&post.AuthorAvatarURL,
 		&post.Content,
 		&post.ImageURL,
 		&post.Privacy,
@@ -80,13 +100,27 @@ func (r *Repository) GetByID(id int64) (*Post, error) {
 	if err := r.loadAllowedUserIDs(post); err != nil {
 		return nil, err
 	}
+	post.AuthorName = displayName(nickname, firstName, lastName, email)
 	return post, nil
 }
 
 func (r *Repository) GetFeed(viewerID int64, limit, offset int) ([]*Post, error) {
 	rows, err := r.db.Query(`
-		SELECT p.id, p.user_id, p.content, p.image_url, p.privacy, p.created_at, p.updated_at
+		SELECT
+			p.id,
+			p.user_id,
+			COALESCE(u.nickname, ''),
+			u.first_name,
+			u.last_name,
+			u.email,
+			COALESCE(u.avatar_url, ''),
+			p.content,
+			p.image_url,
+			p.privacy,
+			p.created_at,
+			p.updated_at
 		FROM posts p
+		JOIN users u ON u.id = p.user_id
 		WHERE
 			p.user_id = ?
 			OR p.privacy = 'public'
@@ -117,8 +151,21 @@ func (r *Repository) GetFeed(viewerID int64, limit, offset int) ([]*Post, error)
 
 func (r *Repository) GetByUserID(userID, viewerID int64, limit, offset int) ([]*Post, error) {
 	rows, err := r.db.Query(`
-		SELECT p.id, p.user_id, p.content, p.image_url, p.privacy, p.created_at, p.updated_at
+		SELECT
+			p.id,
+			p.user_id,
+			COALESCE(u.nickname, ''),
+			u.first_name,
+			u.last_name,
+			u.email,
+			COALESCE(u.avatar_url, ''),
+			p.content,
+			p.image_url,
+			p.privacy,
+			p.created_at,
+			p.updated_at
 		FROM posts p
+		JOIN users u ON u.id = p.user_id
 		WHERE p.user_id = ?
 			AND (
 				p.user_id = ?
@@ -239,9 +286,15 @@ func (r *Repository) scanPosts(rows *sql.Rows) ([]*Post, error) {
 	var posts []*Post
 	for rows.Next() {
 		post := &Post{}
+		var nickname, firstName, lastName, email string
 		if err := rows.Scan(
 			&post.ID,
 			&post.UserID,
+			&nickname,
+			&firstName,
+			&lastName,
+			&email,
+			&post.AuthorAvatarURL,
 			&post.Content,
 			&post.ImageURL,
 			&post.Privacy,
@@ -253,6 +306,7 @@ func (r *Repository) scanPosts(rows *sql.Rows) ([]*Post, error) {
 		if err := r.loadAllowedUserIDs(post); err != nil {
 			return nil, err
 		}
+		post.AuthorName = displayName(nickname, firstName, lastName, email)
 		posts = append(posts, post)
 	}
 	if posts == nil {
@@ -286,4 +340,15 @@ func (r *Repository) loadAllowedUserIDs(post *Post) error {
 	}
 
 	return rows.Err()
+}
+
+func displayName(nickname, firstName, lastName, email string) string {
+	if nickname != "" {
+		return nickname
+	}
+	name := strings.TrimSpace(firstName + " " + lastName)
+	if name != "" {
+		return name
+	}
+	return email
 }

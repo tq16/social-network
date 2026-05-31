@@ -17,7 +17,6 @@ type profileScanner interface {
 	Scan(dest ...any) error
 }
 
-
 func (r *Repository) GetProfile(viewerID, targetID int64) (Profile, error) {
 	row := r.DB.QueryRow(`
 		SELECT
@@ -126,12 +125,36 @@ func resolveRelationshipAndAccess(
 	return RelationshipNone, true
 }
 
-
-
-
-
 func (r *Repository) UpdateOwnProfile(userID int64, req UpdateProfileRequest) (Profile, error) {
-	_, err := r.DB.Exec(`
+	if req.IsPrivate == nil {
+		_, err := r.DB.Exec(`
+			UPDATE users
+			SET
+				first_name = ?,
+				last_name = ?,
+				nickname = NULLIF(TRIM(?), ''),
+				about_me = NULLIF(TRIM(?), ''),
+				avatar_url = NULLIF(TRIM(?), ''),
+				updated_at = CURRENT_TIMESTAMP
+			WHERE id = ?
+		`,
+			req.FirstName,
+			req.LastName,
+			req.Nickname,
+			req.AboutMe,
+			req.AvatarURL,
+			userID,
+		)
+		if err != nil {
+			return Profile{}, fmt.Errorf("update own profile: %w", err)
+		}
+	} else {
+		isPrivate := 0
+		if *req.IsPrivate {
+			isPrivate = 1
+		}
+
+		_, err := r.DB.Exec(`
 		UPDATE users
 		SET
 			first_name = ?,
@@ -139,18 +162,21 @@ func (r *Repository) UpdateOwnProfile(userID int64, req UpdateProfileRequest) (P
 			nickname = NULLIF(TRIM(?), ''),
 			about_me = NULLIF(TRIM(?), ''),
 			avatar_url = NULLIF(TRIM(?), ''),
+			is_private = ?,
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?
 	`,
-		req.FirstName,
-		req.LastName,
-		req.Nickname,
-		req.AboutMe,
-		req.AvatarURL,
-		userID,
-	)
-	if err != nil {
-		return Profile{}, fmt.Errorf("update own profile: %w", err)
+			req.FirstName,
+			req.LastName,
+			req.Nickname,
+			req.AboutMe,
+			req.AvatarURL,
+			isPrivate,
+			userID,
+		)
+		if err != nil {
+			return Profile{}, fmt.Errorf("update own profile: %w", err)
+		}
 	}
 
 	profile, err := r.GetProfile(userID, userID)
@@ -177,9 +203,6 @@ func (r *Repository) SetPrivacy(userID int64, isPrivate bool) error {
 	}
 	return nil
 }
-
-
-
 
 func (r *Repository) Follow(viewerID, targetID int64) (RelationshipState, error) {
 	return RelationshipNone, nil

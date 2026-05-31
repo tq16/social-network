@@ -14,7 +14,12 @@ func NewRepository(database *sql.DB) *Repository {
 }
 
 func (r *Repository) Create(params CreateParams) error {
-	_, err := r.DB.Exec(`
+	_, err := r.CreateWithResult(params)
+	return err
+}
+
+func (r *Repository) CreateWithResult(params CreateParams) (Notification, error) {
+	result, err := r.DB.Exec(`
 		INSERT INTO notifications (
 			recipient_id,
 			actor_id,
@@ -35,17 +40,33 @@ func (r *Repository) Create(params CreateParams) error {
 		params.EntityID,
 	)
 	if err != nil {
-		return fmt.Errorf("create notification: %w", err)
+		return Notification{}, fmt.Errorf("create notification: %w", err)
 	}
-	return nil
+
+	notificationID, err := result.LastInsertId()
+	if err != nil {
+		return Notification{}, fmt.Errorf("get notification id: %w", err)
+	}
+
+	notification, err := r.GetByID(notificationID)
+	if err != nil {
+		return Notification{}, err
+	}
+	return notification, nil
 }
 
 func (r *Repository) CreateForMany(recipientIDs []int64, actorID *int64, notificationType, title, message, entityType string, entityID int64) error {
+	_, err := r.CreateForManyWithResult(recipientIDs, actorID, notificationType, title, message, entityType, entityID)
+	return err
+}
+
+func (r *Repository) CreateForManyWithResult(recipientIDs []int64, actorID *int64, notificationType, title, message, entityType string, entityID int64) ([]Notification, error) {
+	items := make([]Notification, 0, len(recipientIDs))
 	for _, recipientID := range recipientIDs {
 		if recipientID == 0 {
 			continue
 		}
-		if err := r.Create(CreateParams{
+		notification, err := r.CreateWithResult(CreateParams{
 			RecipientID: recipientID,
 			ActorID:     actorID,
 			Type:        notificationType,
@@ -53,11 +74,43 @@ func (r *Repository) CreateForMany(recipientIDs []int64, actorID *int64, notific
 			Message:     message,
 			EntityType:  entityType,
 			EntityID:    entityID,
-		}); err != nil {
-			return err
+		})
+		if err != nil {
+			return nil, err
 		}
+		items = append(items, notification)
 	}
-	return nil
+	return items, nil
+}
+
+func (r *Repository) GetByID(notificationID int64) (Notification, error) {
+	row := r.DB.QueryRow(`
+		SELECT
+			n.id,
+			n.recipient_id,
+			COALESCE(n.actor_id, 0),
+			COALESCE(actor.nickname, ''),
+			COALESCE(actor.first_name, ''),
+			COALESCE(actor.last_name, ''),
+			COALESCE(actor.email, ''),
+			n.type,
+			n.title,
+			n.message,
+			n.entity_type,
+			n.entity_id,
+			n.is_read,
+			n.created_at,
+			COALESCE(n.read_at, '')
+		FROM notifications n
+		LEFT JOIN users actor ON actor.id = n.actor_id
+		WHERE n.id = ?
+	`, notificationID)
+
+	notification, err := scanNotification(row)
+	if err != nil {
+		return Notification{}, fmt.Errorf("get notification: %w", err)
+	}
+	return notification, nil
 }
 
 func (r *Repository) ListByRecipient(recipientID int64) ([]Notification, int, error) {
