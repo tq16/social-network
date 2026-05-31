@@ -325,6 +325,27 @@ export default function App() {
       }
       setStatus("New notification.");
     },
+    onSocialUpdate: (msg) => {
+      const incoming = msg.payload;
+      if (!incoming || typeof incoming !== "object" || !currentUser) {
+        return;
+      }
+
+      void loadMyNetwork(currentUser.id);
+      void loadFeed();
+      void loadMyPosts(currentUser.id);
+      if (profileDetailID) {
+        void loadViewedProfile(profileDetailID);
+      }
+      if (profileListMatch) {
+        void loadProfileList(profileListMatch[1], profileListMatch[2]);
+      }
+      if (incoming.action === "follow_request_accepted") {
+        showTemporaryStatus("Follow request accepted.");
+      } else if (incoming.action === "follow_request_rejected") {
+        showTemporaryStatus("Follow request rejected.");
+      }
+    },
   });
 
   useEffect(() => {
@@ -333,6 +354,19 @@ export default function App() {
       clearTimeout(statusTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    clearTimeout(statusTimerRef.current);
+    if (!visibleStatus) {
+      return undefined;
+    }
+
+    statusTimerRef.current = setTimeout(() => {
+      setStatus("");
+    }, 3500);
+
+    return () => clearTimeout(statusTimerRef.current);
+  }, [visibleStatus]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -600,12 +634,8 @@ export default function App() {
     setChatNotification(null);
   }
 
-  function showTemporaryStatus(message, duration = 3500) {
-    clearTimeout(statusTimerRef.current);
+  function showTemporaryStatus(message) {
     setStatus(message);
-    statusTimerRef.current = setTimeout(() => {
-      setStatus("");
-    }, duration);
   }
 
   async function handleRegister(event) {
@@ -1125,7 +1155,7 @@ export default function App() {
 
   async function loadNotifications() {
     try {
-      const data = await request("/notifications");
+      const data = await request("/api/notifications");
       setNotifications(data.notifications || []);
       setUnreadNotifications(data.unread_count || 0);
     } catch (error) {
@@ -1136,7 +1166,7 @@ export default function App() {
   async function handleMarkNotificationRead(notificationID) {
     setLoading(true);
     try {
-      const data = await request("/notifications/" + notificationID + "/read", { method: "POST" });
+      const data = await request("/api/notifications/" + notificationID + "/read", { method: "POST" });
       await loadNotifications();
       setStatus(data.message || "Notification marked as read.");
     } catch (error) {
@@ -1149,7 +1179,7 @@ export default function App() {
   async function handleMarkAllNotificationsRead() {
     setLoading(true);
     try {
-      const data = await request("/notifications/read-all", { method: "POST" });
+      const data = await request("/api/notifications/read-all", { method: "POST" });
       await loadNotifications();
       setStatus(data.message || "All notifications marked as read.");
     } catch (error) {

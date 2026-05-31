@@ -21,6 +21,11 @@ type Handler struct {
 	Hub           *ws.Hub
 }
 
+type socialUpdate struct {
+	Action  string `json:"action"`
+	ActorID int64  `json:"actor_id"`
+}
+
 func NewHandler(followRepo *Repository, userRepo *users.Repository, notificationRepo *notifications.Repository, hub *ws.Hub) *Handler {
 	return &Handler{
 		Follows:       followRepo,
@@ -73,6 +78,7 @@ func (h *Handler) FollowUser(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusInternalServerError, "failed to follow user")
 			return
 		}
+		h.sendSocialUpdate(targetUserID, "followed", currentUserID)
 
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"message": "followed user successfully",
@@ -150,6 +156,7 @@ func (h *Handler) UnfollowUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "failed to unfollow user")
 		return
 	}
+	h.sendSocialUpdate(targetUserID, "unfollowed", currentUserID)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"message": "unfollowed user successfully",
@@ -341,9 +348,20 @@ func (h *Handler) respondToFollowRequest(w http.ResponseWriter, r *http.Request,
 		writeJSONError(w, http.StatusInternalServerError, "failed to update follow request")
 		return
 	}
+	h.sendSocialUpdate(request.RequesterID, "follow_request_"+status, currentUserID)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"message": "follow request " + status,
+	})
+}
+
+func (h *Handler) sendSocialUpdate(toUserID int64, action string, actorID int64) {
+	if h.Hub == nil {
+		return
+	}
+	h.Hub.SendSocialUpdate(toUserID, socialUpdate{
+		Action:  action,
+		ActorID: actorID,
 	})
 }
 

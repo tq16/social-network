@@ -6,6 +6,7 @@ export const MSG_TYPES = {
   PRIVATE_MESSAGE: "private_message",
   GROUP_MESSAGE:   "group_message",
   NOTIFICATION:    "notification",
+  SOCIAL_UPDATE:   "social_update",
   STATUS_UPDATE:   "status_update",
 };
 
@@ -44,6 +45,7 @@ export function useWebSocket({
   onPrivateMessage,
   onGroupMessage,
   onNotification,
+  onSocialUpdate,
   onStatusUpdate,
 } = {}) {
   const wsRef            = useRef(null);   // the WebSocket instance
@@ -61,9 +63,10 @@ export function useWebSocket({
       onPrivateMessage,
       onGroupMessage,
       onNotification,
+      onSocialUpdate,
       onStatusUpdate,
     };
-  }, [onPrivateMessage, onGroupMessage, onNotification, onStatusUpdate]);
+  }, [onPrivateMessage, onGroupMessage, onNotification, onSocialUpdate, onStatusUpdate]);
 
   // ── Message dispatcher ────────────────────────────────────────────────────
   const handleMessage = useCallback((msg) => {
@@ -81,6 +84,10 @@ export function useWebSocket({
 
       case MSG_TYPES.NOTIFICATION:
         h.onNotification?.(msg);
+        break;
+
+      case MSG_TYPES.SOCIAL_UPDATE:
+        h.onSocialUpdate?.(msg);
         break;
 
       case MSG_TYPES.STATUS_UPDATE:
