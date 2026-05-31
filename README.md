@@ -1,6 +1,5 @@
 # Circle Social Network
 
-Circle is a Facebook-like social network built with a Go backend, SQLite, WebSockets, and a React frontend.
 
 ## Requirements
 
@@ -22,19 +21,6 @@ Open the app at:
 http://localhost:5173
 ```
 
-The backend health check is available at:
-
-```text
-http://localhost:8080/health
-```
-
-If either port is already in use, set alternate host ports before starting:
-
-```powershell
-$env:FRONTEND_PORT="15173"
-$env:BACKEND_PORT="18080"
-docker compose up --build
-```
 
 Stop the containers with:
 
@@ -42,7 +28,6 @@ Stop the containers with:
 docker compose down
 ```
 
-SQLite data and uploaded images are stored in Docker volumes and remain available after restarting the containers.
 
 ## Run Locally
 
@@ -70,13 +55,3 @@ Open the app at:
 http://localhost:5173
 ```
 
-The SQLite database and migrations are created automatically when the backend starts.
-
-## Build Checks
-
-```bash
-go build ./...
-cd frontend
-npm run build
-npm run lint
-```
