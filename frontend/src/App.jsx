@@ -116,7 +116,10 @@ function postAuthorLabel(post, currentUser = null) {
   return post.author_name || post.nickname || post.email || "Unknown user";
 }
 
-function commentAuthorLabel(comment) {
+function commentAuthorLabel(comment, currentUser = null) {
+  if (currentUser && Number(comment.user_id) === Number(currentUser.id)) {
+    return displayName(currentUser);
+  }
   return comment.author_name || comment.nickname || comment.email || "Unknown user";
 }
 
@@ -135,7 +138,7 @@ function commentAvatarUser(comment, currentUser) {
     return currentUser;
   }
   return {
-    first_name: commentAuthorLabel(comment),
+    first_name: commentAuthorLabel(comment, currentUser),
     avatar_url: comment.avatar_url || comment.author_avatar_url || "",
   };
 }
@@ -2651,7 +2654,7 @@ function GroupsPage({
                                 (groupPostCommentsByPost[post.id] || []).map((comment) => (
                                   <div className="comment-card" key={comment.id}>
                                     <Avatar user={commentAvatarUser(comment, currentUser)} className="tiny" />
-                                    <strong>{commentAuthorLabel(comment)}</strong>
+                                    <strong>{commentAuthorLabel(comment, currentUser)}</strong>
                                     <p>{comment.content || "Image comment"}</p>
                                     {comment.image_url ? <img className="post-image" src={comment.image_url} alt="" /> : null}
                                     <span>{formatDate(comment.created_at)}</span>
@@ -3188,7 +3191,7 @@ function PostComments({ postID, comments, currentUser, draft, loading, onDraftCh
           comments.map((comment) => (
             <div className="comment-card" key={comment.id}>
               <Avatar user={commentAvatarUser(comment, currentUser)} className="tiny" />
-              <strong>{commentAuthorLabel(comment)}</strong>
+              <strong>{commentAuthorLabel(comment, currentUser)}</strong>
               <p>{comment.content || "Image comment"}</p>
               {comment.image_url ? <img className="post-image" src={comment.image_url} alt="" /> : null}
               <span>{formatDate(comment.created_at)}</span>
