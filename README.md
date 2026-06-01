@@ -30,7 +30,10 @@ Open the app at:
 http://localhost:5173
 ```
 
-docker compose up --build
+The backend health check is available at:
+
+```text
+http://localhost:8080/health
 ```
 
 Stop the containers with:
@@ -89,4 +92,12 @@ While the local backend is running, open another terminal from the project root:
 
 ```bash
 sqlite3 social-network.db
+```
+
+## Build Checks
+
+```bash
+go test ./...
+cd frontend
+npm run build
 ```
