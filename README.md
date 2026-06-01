@@ -2,6 +2,14 @@
 
 Circle is a Facebook-like social network built with a Go backend, SQLite, WebSockets, and a React frontend.
 
+## Backend Architecture
+
+The backend is separated into three major parts:
+
+- `backend/cmd/server`: the executable entry point that starts the HTTP server.
+- `backend/app`: application wiring, HTTP routes, middleware, and feature handlers.
+- `backend/db`: SQLite connection setup and ordered migrations.
+
 ## Requirements
 
 - Docker Desktop or Docker Engine with Docker Compose
@@ -22,17 +30,6 @@ Open the app at:
 http://localhost:5173
 ```
 
-The backend health check is available at:
-
-```text
-http://localhost:8080/health
-```
-
-If either port is already in use, set alternate host ports before starting:
-
-```powershell
-$env:FRONTEND_PORT="15173"
-$env:BACKEND_PORT="18080"
 docker compose up --build
 ```
 
@@ -43,6 +40,20 @@ docker compose down
 ```
 
 SQLite data and uploaded images are stored in Docker volumes and remain available after restarting the containers.
+
+### Inspect the Docker database
+
+The backend image includes the SQLite command-line tool. While the Docker application is running, open the active database with:
+
+```bash
+docker compose exec backend sqlite3 /data/social-network.db
+```
+
+Inside SQLite, list the tables with:
+
+```sql
+.tables
+```
 
 ## Run Locally
 
@@ -72,11 +83,10 @@ http://localhost:5173
 
 The SQLite database and migrations are created automatically when the backend starts.
 
-## Build Checks
+### Inspect the local database
+
+While the local backend is running, open another terminal from the project root:
 
 ```bash
-go build ./...
-cd frontend
-npm run build
-npm run lint
+sqlite3 social-network.db
 ```

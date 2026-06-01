@@ -21,8 +21,10 @@ func (r *Repository) GetProfile(viewerID, targetID int64) (Profile, error) {
 	row := r.DB.QueryRow(`
 		SELECT
 			u.id,
+			u.email,
 			u.first_name,
 			u.last_name,
+			u.date_of_birth,
 			u.nickname,
 			u.about_me,
 			u.avatar_url,
@@ -58,6 +60,8 @@ func (r *Repository) GetProfile(viewerID, targetID int64) (Profile, error) {
 	)
 
 	if !profile.CanViewPrivate {
+		profile.Email = ""
+		profile.DateOfBirth = ""
 		profile.AboutMe = ""
 		profile.LastSeen = ""
 	}
@@ -78,8 +82,10 @@ func scanProfileRow(s profileScanner) (Profile, bool, bool, error) {
 
 	if err := s.Scan(
 		&p.ID,
+		&p.Email,
 		&p.FirstName,
 		&p.LastName,
+		&p.DateOfBirth,
 		&nickname,
 		&aboutMe,
 		&avatarURL,

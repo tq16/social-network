@@ -2194,7 +2194,31 @@ function PublicProfilePage({
           </div>
 
           {profile.can_view_private ? (
-            <p className="profile-bio">{profile.about_me || "No bio yet."}</p>
+            <>
+              <p className="profile-bio">{profile.about_me || "No bio yet."}</p>
+              <dl className="profile-meta profile-details public-profile-details">
+                <div>
+                  <dt>First Name</dt>
+                  <dd>{profile.first_name}</dd>
+                </div>
+                <div>
+                  <dt>Last Name</dt>
+                  <dd>{profile.last_name}</dd>
+                </div>
+                <div>
+                  <dt>Nickname</dt>
+                  <dd>{profile.nickname || "N/A"}</dd>
+                </div>
+                <div>
+                  <dt>Email</dt>
+                  <dd>{profile.email}</dd>
+                </div>
+                <div>
+                  <dt>Date Of Birth</dt>
+                  <dd>{profile.date_of_birth}</dd>
+                </div>
+              </dl>
+            </>
           ) : (
             <p className="profile-bio">This profile is private.</p>
           )}
@@ -2319,6 +2343,10 @@ function ProfilePage({
             <div>
               <dt>Nickname</dt>
               <dd>{currentUser.nickname || "N/A"}</dd>
+            </div>
+            <div>
+              <dt>Email</dt>
+              <dd>{currentUser.email}</dd>
             </div>
             <div>
               <dt>Date Of Birth</dt>

@@ -11,8 +11,10 @@ const (
 
 type Profile struct {
 	ID             int64             `json:"id"`
+	Email          string            `json:"email,omitempty"`
 	FirstName      string            `json:"first_name"`
 	LastName       string            `json:"last_name"`
+	DateOfBirth    string            `json:"date_of_birth,omitempty"`
 	Nickname       string            `json:"nickname,omitempty"`
 	AboutMe        string            `json:"about_me,omitempty"`
 	AvatarURL      string            `json:"avatar_url,omitempty"`

@@ -10,7 +10,8 @@ RUN CGO_ENABLED=0 GOOS=linux go build -o /out/social-network ./backend/cmd/serve
 
 FROM alpine:3.21
 
-RUN addgroup -S app && adduser -S app -G app \
+RUN apk add --no-cache sqlite \
+    && addgroup -S app && adduser -S app -G app \
     && mkdir -p /app/uploads /data \
     && chown -R app:app /app /data
 

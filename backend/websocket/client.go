@@ -3,8 +3,10 @@ package websocket
 import (
 	"encoding/json"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -32,8 +34,17 @@ var upgrader = websocket.Upgrader{
 			return false
 		}
 
-		host := originURL.Hostname()
-		if host == "localhost" {
+		originHost := originURL.Hostname()
+		requestHost := r.Host
+		if host, _, err := net.SplitHostPort(r.Host); err == nil {
+			requestHost = host
+		}
+
+		if strings.EqualFold(originHost, requestHost) || strings.EqualFold(originHost, "localhost") {
+			return true
+		}
+
+		if ip := net.ParseIP(originHost); ip != nil && ip.IsLoopback() {
 			return true
 		}
 
