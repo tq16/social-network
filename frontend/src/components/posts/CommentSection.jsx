@@ -1,0 +1,45 @@
+// Comment list + inline comment form for a post (formerly PostComments).
+import { Avatar } from "../common/Avatar";
+import { commentAuthorLabel, commentAvatarUser, formatDate } from "../../utils/helpers";
+
+export function CommentSection({ postID, comments, currentUser, draft, loading, onDraftChange, onSubmit }) {
+  return (
+    <section className="post-comments">
+      <div className="comment-list">
+        {comments.length === 0 ? (
+          <p className="muted">No comments yet.</p>
+        ) : (
+          comments.map((comment) => (
+            <div className="comment-card" key={comment.id}>
+              <Avatar user={commentAvatarUser(comment, currentUser)} className="tiny" />
+              <strong>{commentAuthorLabel(comment, currentUser)}</strong>
+              <p>{comment.content || "Image comment"}</p>
+              {comment.image_url ? <img className="post-image" src={comment.image_url} alt="" /> : null}
+              <span>{formatDate(comment.created_at)}</span>
+            </div>
+          ))
+        )}
+      </div>
+
+      <form className="comment-form-inline" onSubmit={(event) => onSubmit(postID, event)}>
+        <textarea
+          name="content"
+          value={draft.content}
+          onChange={(event) => onDraftChange(postID, event)}
+          rows="3"
+          placeholder="Write a comment"
+        />
+        <div className="comment-form-actions">
+          <input
+            name="image_file"
+            type="file"
+            accept="image/jpeg,image/png,image/gif"
+            onChange={(event) => onDraftChange(postID, event)}
+          />
+          <button className="primary-button" type="submit" disabled={loading}>Add comment</button>
+        </div>
+        {draft.image_file ? <p className="inline-note">Attached: {draft.image_file.name}</p> : null}
+      </form>
+    </section>
+  );
+}

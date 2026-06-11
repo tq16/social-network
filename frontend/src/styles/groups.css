@@ -1,0 +1,49 @@
+/* Groups: grid, cards, badges, members/requests, group chat thread. */
+
+.group-chat-thread {
+  max-height: 420px;
+}
+
+.group-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.group-badge,
+.event-response {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.18);
+  color: #dac8ff;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.mini-user,
+.group-list-item,
+.mini-request {
+  gap: 0.75rem;
+  border-radius: var(--radius-md);
+}
+
+.group-list-item,
+.mini-user {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+}
+
+.mini-user > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.group-list-item strong,
+.mini-user span:nth-child(2) {
+  font-weight: 700;
+}

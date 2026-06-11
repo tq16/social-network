@@ -1,0 +1,86 @@
+/* Chat: conversations, badges, thread bubbles, message header. */
+
+.chat-thread {
+  display: grid;
+  gap: 0.75rem;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 0.2rem;
+}
+
+.chat-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.chat-badge.online {
+  background: rgba(34, 197, 94, 0.12);
+  color: #7ae3a3;
+}
+
+.chat-badge.offline {
+  background: rgba(148, 163, 184, 0.12);
+  color: #c1cede;
+}
+
+.conversation-list {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.conversation-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.75rem;
+  align-items: center;
+  width: 100%;
+  padding: 0.75rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+  text-align: left;
+}
+
+.conversation-item:hover:not(:disabled),
+.conversation-item.active {
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.06);
+  transform: none;
+  box-shadow: none;
+}
+
+.conversation-item span:last-child {
+  display: grid;
+  min-width: 0;
+}
+
+.conversation-item strong,
+.conversation-item small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-item small {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.messages-header {
+  justify-content: flex-start;
+  margin-bottom: 0;
+}
+
+.messages-header h2 {
+  font-size: 1.45rem;
+}
+
+.load-more-note {
+  justify-self: center;
+  font-size: 0.84rem;
+}

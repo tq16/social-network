@@ -1,0 +1,1615 @@
+// Route container. Owns all non-auth application state, the websocket
+// subscription, every data-loading/action handler (now delegating to the
+// services/ layer), and the path-based routing that selects which page to
+// render. Auth state comes from AuthContext via useAuth().
+//
+// NOTE: this project does not use react-router (not installed). The original
+// lightweight history-based router is preserved here unchanged so navigation,
+// deep links and redirects behave exactly as before.
+import { useEffect, useRef, useState } from "react";
+
+import { useAuth } from "../hooks/useAuth";
+import { useWebSocket } from "../hooks/useWebSocket";
+import {
+  CHAT_PAGE_SIZE,
+  getCurrentPath,
+  initialChatForm,
+  initialGroupChatForm,
+  initialGroupEventForm,
+  initialGroupForm,
+  initialGroupPostForm,
+  initialLoginForm,
+  initialPostForm,
+  initialRegisterForm,
+  shouldShowStatus,
+  userLabel,
+} from "../utils/helpers";
+
+import * as postService from "../services/postService";
+import * as profileService from "../services/profileService";
+import * as groupService from "../services/groupService";
+import * as chatService from "../services/chatService";
+import * as notificationService from "../services/notificationService";
+
+import { Sidebar } from "../components/layout/Sidebar";
+import { SidebarTrigger } from "../components/layout/SidebarTrigger";
+import { ProtectedRoute } from "../components/layout/ProtectedRoute";
+import { StatusPill } from "../components/common/StatusPill";
+import { ChatNotification } from "../components/common/ChatNotification";
+import { PostDrawer } from "../components/posts/PostDrawer";
+
+import { LoginPage } from "../pages/LoginPage";
+import { RegisterPage } from "../pages/RegisterPage";
+import { HomePage } from "../pages/HomePage";
+import { ProfilePage } from "../pages/ProfilePage";
+import { ProfileListPage } from "../pages/ProfileListPage";
+import { PublicProfilePage } from "../pages/PublicProfilePage";
+import { PostDetailPage } from "../pages/PostDetailPage";
+import { GroupsPage } from "../pages/GroupsPage";
+import { ChatPage } from "../pages/ChatPage";
+import { NotificationsPage } from "../pages/NotificationsPage";
+import { NotFoundPage } from "../pages/NotFoundPage";
+
+export function AppRoutes() {
+  const {
+    currentUser,
+    setCurrentUser,
+    myProfile,
+    setMyProfile,
+    sessionReady,
+    loadMyProfile,
+    login,
+    register,
+    logout,
+  } = useAuth();
+
+  const [path, setPath] = useState(getCurrentPath);
+  const [editProfileForm, setEditProfileForm] = useState({
+    first_name: "",
+    last_name: "",
+    nickname: "",
+    about_me: "",
+    avatar_url: "",
+    avatar_file: null,
+    is_private: false,
+  });
+  const [status, setStatus] = useState("Checking current session...");
+  const [loading, setLoading] = useState(false);
+  const [registerForm, setRegisterForm] = useState(initialRegisterForm);
+  const [loginForm, setLoginForm] = useState(initialLoginForm);
+  const [postForm, setPostForm] = useState(initialPostForm);
+  const [feed, setFeed] = useState([]);
+  const [myPosts, setMyPosts] = useState([]);
+  const [commentsByPost, setCommentsByPost] = useState({});
+  const [commentDrafts, setCommentDrafts] = useState({});
+  const [commentLoading, setCommentLoading] = useState({});
+  const [followTargetLogin, setFollowTargetLogin] = useState("");
+  const [pendingRequests, setPendingRequests] = useState([]);
+  const [myFollowers, setMyFollowers] = useState([]);
+  const [myFollowing, setMyFollowing] = useState([]);
+  const [viewedProfile, setViewedProfile] = useState(null);
+  const [profileList, setProfileList] = useState([]);
+  const [profileListLoading, setProfileListLoading] = useState(false);
+  const [groups, setGroups] = useState([]);
+  const [myGroups, setMyGroups] = useState([]);
+  const [groupInvitations, setGroupInvitations] = useState([]);
+  const [groupJoinRequests, setGroupJoinRequests] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [selectedGroup, setSelectedGroup] = useState(null);
+  const [selectedGroupMembers, setSelectedGroupMembers] = useState([]);
+  const [selectedGroupEvents, setSelectedGroupEvents] = useState([]);
+  const [selectedGroupPosts, setSelectedGroupPosts] = useState([]);
+  const [groupPostCommentsByPost, setGroupPostCommentsByPost] = useState({});
+  const [groupPostOpenComments, setGroupPostOpenComments] = useState({});
+  const [groupPostCommentDrafts, setGroupPostCommentDrafts] = useState({});
+  const [groupPostCommentLoading, setGroupPostCommentLoading] = useState({});
+  const [groupForm, setGroupForm] = useState(initialGroupForm);
+  const [groupEventForm, setGroupEventForm] = useState(initialGroupEventForm);
+  const [groupPostForm, setGroupPostForm] = useState(initialGroupPostForm);
+  const [groupInviteLogin, setGroupInviteLogin] = useState("");
+  const [groupMessages, setGroupMessages] = useState([]);
+  const [groupChatForm, setGroupChatForm] = useState(initialGroupChatForm);
+  const [chatForm, setChatForm] = useState(initialChatForm);
+  const [chatMessages, setChatMessages] = useState([]);
+  const [chatHasMore, setChatHasMore] = useState(false);
+  const [chatOffset, setChatOffset] = useState(0);
+  const [chatHistoryLoading, setChatHistoryLoading] = useState(false);
+  const [chatNotification, setChatNotification] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [openPostID, setOpenPostID] = useState("");
+  const statusTimerRef = useRef(null);
+  const notificationTimerRef = useRef(null);
+  const visibleStatus = shouldShowStatus(status) ? status : "";
+  const postDetailID = path.match(/^\/post\/(\d+)$/)?.[1] || "";
+  const profileDetailID = path.match(/^\/people\/(\d+)$/)?.[1] || "";
+  const profileListMatch = path.match(/^\/people\/(\d+)\/(followers|following)$/);
+  const postDetail = postDetailID
+    ? [...feed, ...myPosts].find((post) => Number(post.id) === Number(postDetailID))
+    : null;
+  const drawerPost = openPostID
+    ? [...feed, ...myPosts].find((post) => Number(post.id) === Number(openPostID))
+    : null;
+
+  const { isConnected: isChatConnected } = useWebSocket({
+    enabled: Boolean(currentUser),
+    onPrivateMessage: (msg) => {
+      const incoming = msg.payload;
+      if (!incoming || typeof incoming !== "object") {
+        return;
+      }
+
+      const activeTargetID = Number(chatForm.target_user_id);
+      const isOpenConversation =
+        activeTargetID && [incoming.sender_id, incoming.receiver_id].includes(activeTargetID);
+
+      showChatNotification(incoming);
+
+      if (!isOpenConversation) {
+        return;
+      }
+
+      setChatMessages((prev) => {
+        if (prev.some((message) => message.id === incoming.id)) {
+          return prev;
+        }
+        setChatOffset((offset) => offset + 1);
+        return [...prev, incoming];
+      });
+      setStatus("New private message received.");
+    },
+    onGroupMessage: (msg) => {
+      const incoming = msg.payload;
+      const roomID = Number(msg.room_id ?? incoming?.group_id ?? 0);
+      if (!incoming || typeof incoming !== "object" || !selectedGroup || roomID !== Number(selectedGroup.id)) {
+        return;
+      }
+
+      setGroupMessages((prev) => {
+        if (prev.some((message) => message.id === incoming.id)) {
+          return prev;
+        }
+        return [...prev, incoming];
+      });
+      setStatus("New message in " + selectedGroup.title + ".");
+    },
+    onNotification: (msg) => {
+      const incoming = msg.payload;
+      if (!incoming || typeof incoming !== "object") {
+        return;
+      }
+
+      setNotifications((prev) => {
+        if (prev.some((notification) => notification.id === incoming.id)) {
+          return prev;
+        }
+        return [incoming, ...prev];
+      });
+      if (!incoming.is_read) {
+        setUnreadNotifications((count) => count + 1);
+      }
+      if (incoming.type === "follow_request") {
+        void loadPendingFollowRequests();
+      }
+      if (incoming.type === "group_invitation") {
+        void loadGroupInvitations();
+      }
+      if (incoming.type === "group_join_request") {
+        void loadGroupJoinRequests();
+      }
+      setStatus("New notification.");
+    },
+    onSocialUpdate: (msg) => {
+      const incoming = msg.payload;
+      if (!incoming || typeof incoming !== "object" || !currentUser) {
+        return;
+      }
+
+      void loadMyNetwork(currentUser.id);
+      void loadFeed();
+      void loadMyPosts(currentUser.id);
+      if (profileDetailID) {
+        void loadViewedProfile(profileDetailID);
+      }
+      if (profileListMatch) {
+        void loadProfileList(profileListMatch[1], profileListMatch[2]);
+      }
+      if (incoming.action === "follow_request_accepted") {
+        showTemporaryStatus("Follow request accepted.");
+      } else if (incoming.action === "follow_request_rejected") {
+        showTemporaryStatus("Follow request rejected.");
+      }
+    },
+  });
+
+  useEffect(() => {
+    return () => {
+      clearTimeout(notificationTimerRef.current);
+      clearTimeout(statusTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    clearTimeout(statusTimerRef.current);
+    if (!visibleStatus) {
+      return undefined;
+    }
+
+    statusTimerRef.current = setTimeout(() => {
+      setStatus("");
+    }, 3500);
+
+    return () => clearTimeout(statusTimerRef.current);
+  }, [visibleStatus]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPath(getCurrentPath());
+    };
+
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (!sessionReady) {
+      return;
+    }
+
+    if (currentUser && (path === "/login" || path === "/register")) {
+      navigate("/", true);
+      return;
+    }
+
+    if (!currentUser && path !== "/login" && path !== "/register") {
+      navigate("/login", true);
+    }
+  }, [currentUser, path, sessionReady]);
+
+  useEffect(() => {
+    if (currentUser) {
+      void loadFeed();
+      void loadMyNetwork(currentUser.id);
+      void loadMyPosts(currentUser.id);
+      void loadPendingFollowRequests();
+      void loadGroups();
+      void loadMyGroups();
+      void loadGroupInvitations();
+      void loadGroupJoinRequests();
+      void loadNotifications();
+    } else {
+      clearTimeout(notificationTimerRef.current);
+      setChatNotification(null);
+      setFeed([]);
+      setMyPosts([]);
+      setMyFollowers([]);
+      setMyFollowing([]);
+      setViewedProfile(null);
+      setProfileList([]);
+      setProfileListLoading(false);
+      setGroups([]);
+      setMyGroups([]);
+      setGroupInvitations([]);
+      setGroupJoinRequests([]);
+      setNotifications([]);
+      setUnreadNotifications(0);
+      setSelectedGroup(null);
+      setSelectedGroupMembers([]);
+      setSelectedGroupEvents([]);
+      setSelectedGroupPosts([]);
+      setGroupPostCommentsByPost({});
+      setGroupPostOpenComments({});
+      setGroupPostCommentDrafts({});
+      setGroupPostCommentLoading({});
+      setGroupMessages([]);
+      setGroupChatForm(initialGroupChatForm);
+      setGroupPostForm(initialGroupPostForm);
+      setGroupForm(initialGroupForm);
+      setGroupEventForm(initialGroupEventForm);
+      setGroupInviteLogin("");
+      setChatMessages([]);
+      setChatHasMore(false);
+      setChatOffset(0);
+      setChatHistoryLoading(false);
+      setChatForm(initialChatForm);
+      setCommentsByPost({});
+      setCommentDrafts({});
+      setCommentLoading({});
+    }
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!currentUser || !sessionReady) {
+      return;
+    }
+
+    if (profileDetailID) {
+      void loadViewedProfile(profileDetailID);
+      return;
+    }
+
+    setViewedProfile(null);
+  }, [currentUser, sessionReady, profileDetailID]);
+
+  useEffect(() => {
+    if (!currentUser || !sessionReady || !profileListMatch) {
+      return;
+    }
+
+    void loadProfileList(profileListMatch[1], profileListMatch[2]);
+  }, [currentUser, sessionReady, path]);
+
+  useEffect(() => {
+    if (!myProfile) {
+      return;
+    }
+
+    setEditProfileForm({
+      first_name: myProfile.first_name || "",
+      last_name: myProfile.last_name || "",
+      nickname: myProfile.nickname || "",
+      about_me: myProfile.about_me || "",
+      avatar_url: myProfile.avatar_url || "",
+      avatar_file: null,
+      is_private: Boolean(myProfile.is_private),
+    });
+  }, [myProfile]);
+
+  async function resolveUser(login) {
+    const value = login.trim();
+    if (!value) {
+      throw new Error("Enter a username or email first.");
+    }
+
+    const data = await profileService.lookupUser(value);
+    return data.user;
+  }
+
+  async function loadViewedProfile(userID) {
+    try {
+      const data = await profileService.getProfile(userID);
+      setViewedProfile(data.profile || null);
+    } catch (error) {
+      setViewedProfile(null);
+      setStatus(error.message);
+    }
+  }
+
+  async function loadProfileList(userID, type) {
+    setProfileListLoading(true);
+    try {
+      const data = await profileService.getUserList(userID, type);
+      setProfileList(data[type] || []);
+    } catch (error) {
+      setProfileList([]);
+      setStatus(error.message);
+    } finally {
+      setProfileListLoading(false);
+    }
+  }
+
+  async function loadMyNetwork(userID) {
+    const [followersData, followingData] = await Promise.all([
+      profileService.getFollowers(userID),
+      profileService.getFollowing(userID),
+    ]);
+    setMyFollowers(followersData.followers || []);
+    setMyFollowing(followingData.following || []);
+  }
+
+  function navigate(nextPath, replace = false) {
+    const action = replace ? "replaceState" : "pushState";
+    window.history[action]({}, "", nextPath);
+    setPath(nextPath);
+  }
+
+  function openPostDrawer(postID) {
+    setOpenPostID(String(postID));
+  }
+
+  function closePostDrawer() {
+    setOpenPostID("");
+  }
+
+  function senderNameForNotification(message) {
+    const knownUsers = [...myFollowers, ...myFollowing];
+    const sender = knownUsers.find((user) => Number(user.id) === Number(message.sender_id));
+    if (sender) {
+      return userLabel(sender);
+    }
+    if (Number(chatForm.target_user_id) === Number(message.sender_id) && chatForm.target_login) {
+      return chatForm.target_login;
+    }
+    return "Unknown user";
+  }
+
+  function showChatNotification(message) {
+    clearTimeout(notificationTimerRef.current);
+    setChatNotification({
+      id: `${message.id}-${Date.now()}`,
+      sender: senderNameForNotification(message),
+      content: message.content,
+      senderID: message.sender_id,
+    });
+
+    notificationTimerRef.current = setTimeout(() => {
+      setChatNotification(null);
+    }, 4000);
+  }
+
+  function dismissChatNotification() {
+    clearTimeout(notificationTimerRef.current);
+    setChatNotification(null);
+  }
+
+  function showTemporaryStatus(message) {
+    setStatus(message);
+  }
+
+  async function handleRegister(event) {
+    event.preventDefault();
+    setLoading(true);
+
+    try {
+      const formData = new FormData();
+      Object.entries(registerForm).forEach(([key, value]) => {
+        if (key === "avatar_file") {
+          if (value) {
+            formData.append(key, value);
+          }
+          return;
+        }
+        formData.append(key, key === "is_private" ? String(Boolean(value)) : value ?? "");
+      });
+
+      const data = await register(formData);
+
+      setStatus(data.message || "User registered successfully.");
+      setRegisterForm(initialRegisterForm);
+      navigate("/login");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLogin(event) {
+    event.preventDefault();
+    setLoading(true);
+
+    try {
+      const data = await login(loginForm);
+
+      setStatus(data.message || "Login successful.");
+      setLoginForm(initialLoginForm);
+      navigate("/", true);
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleLogout() {
+    setLoading(true);
+
+    try {
+      const data = await logout();
+      showTemporaryStatus(data.message || "Logout successful.");
+      navigate("/login", true);
+    } catch (error) {
+      showTemporaryStatus(error.message || "Logout unsuccessful.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadFeed() {
+    try {
+      const data = await postService.getFeed();
+      setFeed(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadMyPosts(userID) {
+    try {
+      const data = await postService.getUserPosts(userID);
+      setMyPosts(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function handleCreatePost(event) {
+    event.preventDefault();
+    if (!postForm.content.trim() && !postForm.image_file) {
+      setStatus("Post content or image is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append("content", postForm.content.trim());
+      formData.append("privacy", postForm.privacy);
+      if (postForm.image_file) {
+        formData.append("image", postForm.image_file);
+      }
+
+      if (postForm.privacy === "private") {
+        const selectedFollowers = postForm.selected_followers
+          .split(",")
+          .map((value) => value.trim())
+          .filter(Boolean);
+
+        if (selectedFollowers.length === 0) {
+          throw new Error("Enter follower usernames or emails for selected-followers privacy.");
+        }
+
+        const selectedUsers = await Promise.all(selectedFollowers.map((login) => resolveUser(login)));
+        formData.append("allowed_user_ids", selectedUsers.map((user) => user.id).join(","));
+      }
+
+      await postService.createPost(formData);
+      setPostForm(initialPostForm);
+      setStatus("Post created.");
+      await loadFeed();
+      if (currentUser) {
+        await loadMyPosts(currentUser.id);
+      }
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeletePost(postID) {
+    setLoading(true);
+    try {
+      await postService.deletePost(postID);
+      setStatus("Post deleted.");
+      await loadFeed();
+      if (currentUser) {
+        await loadMyPosts(currentUser.id);
+      }
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadCommentsForPost(postID, options = {}) {
+    const { silent = false } = options;
+
+    setCommentLoading((prev) => ({
+      ...prev,
+      [postID]: true,
+    }));
+
+    try {
+      const data = await postService.getComments(postID);
+      setCommentsByPost((prev) => ({
+        ...prev,
+        [postID]: data.comments || [],
+      }));
+      if (!silent) {
+        setStatus("Loaded comments.");
+      }
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setCommentLoading((prev) => ({
+        ...prev,
+        [postID]: false,
+      }));
+    }
+  }
+
+  async function handleInlineCommentCreate(postID, event) {
+    event.preventDefault();
+    const draft = commentDrafts[postID] || { content: "", image_file: null };
+
+    if (!draft.content.trim() && !draft.image_file) {
+      setStatus("Comment content or image is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append("content", draft.content.trim());
+      if (draft.image_file) {
+        formData.append("image", draft.image_file);
+      }
+      const data = await postService.createComment(postID, formData);
+      if (data.comment) {
+        setCommentsByPost((prev) => ({
+          ...prev,
+          [postID]: [...(prev[postID] || []), data.comment],
+        }));
+      }
+      setCommentDrafts((prev) => ({
+        ...prev,
+        [postID]: { content: "", image_file: null },
+      }));
+      setStatus("Comment created.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleFindProfile(event) {
+    event.preventDefault();
+    if (!followTargetLogin.trim()) {
+      setStatus("Enter a username or email first.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const targetUser = await resolveUser(followTargetLogin);
+      navigate(`/people/${targetUser.id}`);
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleFollowProfile(userID) {
+    setLoading(true);
+    try {
+      const data = await profileService.follow(userID);
+      setStatus(data.message || "Follow request sent.");
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
+      await loadViewedProfile(userID);
+      await loadFeed();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleUnfollowProfile(userID) {
+    setLoading(true);
+    try {
+      const data = await profileService.unfollow(userID);
+      setStatus(data.message || "Unfollowed successfully.");
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
+      await loadViewedProfile(userID);
+      await loadFeed();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRequestDecision(requestID, action) {
+    setLoading(true);
+    try {
+      const data = await profileService.decideFollowRequest(requestID, action);
+      setStatus(data.message || `Request ${action}ed.`);
+      await loadPendingFollowRequests();
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
+      await loadFeed();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadPendingFollowRequests() {
+    try {
+      const data = await profileService.getFollowRequests();
+      setPendingRequests(data.requests || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadPrivateChatPage(targetUserID, options = {}) {
+    const { offset = 0, mode = "replace" } = options;
+    const data = await chatService.getPrivateMessages(targetUserID, {
+      limit: CHAT_PAGE_SIZE,
+      offset,
+    });
+    const messages = data.messages || [];
+
+    setChatMessages((prev) => {
+      if (mode !== "prepend") {
+        return messages;
+      }
+
+      const existingIDs = new Set(prev.map((message) => message.id));
+      return [...messages.filter((message) => !existingIDs.has(message.id)), ...prev];
+    });
+    setChatHasMore(Boolean(data.has_more));
+    setChatOffset(offset + messages.length);
+
+    return messages;
+  }
+
+  async function handleLoadChat(event) {
+    event.preventDefault();
+    if (!chatForm.target_login.trim()) {
+      setStatus("Enter a username or email first.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const targetUser = await resolveUser(chatForm.target_login);
+      await loadPrivateChatPage(targetUser.id);
+      setChatForm((prev) => ({
+        ...prev,
+        target_user_id: String(targetUser.id),
+        target_login: targetUser.nickname || targetUser.email,
+      }));
+      setStatus("Loaded private chat history.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadMorePrivateMessages() {
+    if (!chatForm.target_user_id || !chatHasMore || chatHistoryLoading) {
+      return;
+    }
+
+    setChatHistoryLoading(true);
+    try {
+      await loadPrivateChatPage(chatForm.target_user_id, {
+        offset: chatOffset,
+        mode: "prepend",
+      });
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setChatHistoryLoading(false);
+    }
+  }
+
+  async function handleSendChat(event) {
+    event.preventDefault();
+    if (!chatForm.target_login.trim() && !chatForm.target_user_id) {
+      setStatus("Enter a target username or email first.");
+      return;
+    }
+    if (!chatForm.content.trim()) {
+      setStatus("Write a message before sending.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      let targetUserID = chatForm.target_user_id;
+      let targetLabel = chatForm.target_login;
+      if (!targetUserID) {
+        const targetUser = await resolveUser(chatForm.target_login);
+        targetUserID = String(targetUser.id);
+        targetLabel = targetUser.nickname || targetUser.email;
+      }
+
+      const data = await chatService.sendPrivateMessage(targetUserID, { content: chatForm.content });
+      if (data.message) {
+        setChatOffset((offset) => offset + 1);
+        setChatMessages((prev) => [...prev, data.message]);
+      }
+      setChatForm((prev) => ({
+        ...prev,
+        target_user_id: targetUserID,
+        target_login: targetLabel,
+        content: "",
+      }));
+      setStatus("Private message sent.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleUpdateProfile(event) {
+    event.preventDefault();
+    setLoading(true);
+
+    try {
+      const formData = new FormData();
+      formData.append("first_name", editProfileForm.first_name.trim());
+      formData.append("last_name", editProfileForm.last_name.trim());
+      formData.append("nickname", editProfileForm.nickname.trim());
+      formData.append("about_me", editProfileForm.about_me.trim());
+      formData.append("avatar_url", editProfileForm.avatar_url.trim());
+      formData.append("is_private", String(Boolean(editProfileForm.is_private)));
+      if (editProfileForm.avatar_file) {
+        formData.append("avatar_file", editProfileForm.avatar_file);
+      }
+
+      const data = await profileService.updateMyProfile(formData);
+      setStatus(data.message || "Profile updated.");
+      if (data.profile) {
+        setCurrentUser((prev) => {
+          if (!prev) {
+            return prev;
+          }
+          return {
+            ...prev,
+            first_name: data.profile.first_name ?? prev.first_name,
+            last_name: data.profile.last_name ?? prev.last_name,
+            nickname: data.profile.nickname ?? prev.nickname,
+            about_me: data.profile.about_me ?? prev.about_me,
+            avatar_url: data.profile.avatar_url ?? prev.avatar_url,
+            is_private: data.profile.is_private ?? prev.is_private,
+          };
+        });
+      }
+      await loadMyProfile();
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadGroups() {
+    try {
+      const data = await groupService.getGroups();
+      setGroups(data.groups || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadMyGroups() {
+    try {
+      const data = await groupService.getMyGroups();
+      setMyGroups(data.groups || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadGroupInvitations() {
+    try {
+      const data = await groupService.getGroupInvitations();
+      setGroupInvitations(data.invitations || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadGroupJoinRequests() {
+    try {
+      const data = await groupService.getGroupJoinRequests();
+      setGroupJoinRequests(data.requests || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadGroupMessages(groupID) {
+    try {
+      const data = await groupService.getGroupMessages(groupID);
+      setGroupMessages(data.messages || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadGroupPosts(groupID) {
+    try {
+      const data = await groupService.getGroupPosts(groupID);
+      setSelectedGroupPosts(data.posts || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadGroupPostComments(postID, options = {}) {
+    const { silent = false } = options;
+    setGroupPostCommentLoading((prev) => ({ ...prev, [postID]: true }));
+    try {
+      const data = await groupService.getGroupPostComments(postID);
+      setGroupPostCommentsByPost((prev) => ({ ...prev, [postID]: data.comments || [] }));
+      if (!silent) {
+        setStatus("Loaded group post comments.");
+      }
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setGroupPostCommentLoading((prev) => ({ ...prev, [postID]: false }));
+    }
+  }
+
+  async function loadNotifications() {
+    try {
+      const data = await notificationService.getNotifications();
+      setNotifications(data.notifications || []);
+      setUnreadNotifications(data.unread_count || 0);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function handleMarkNotificationRead(notificationID) {
+    setLoading(true);
+    try {
+      const data = await notificationService.markNotificationRead(notificationID);
+      await loadNotifications();
+      setStatus(data.message || "Notification marked as read.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleMarkAllNotificationsRead() {
+    setLoading(true);
+    try {
+      const data = await notificationService.markAllNotificationsRead();
+      await loadNotifications();
+      setStatus(data.message || "All notifications marked as read.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function openGroup(groupID) {
+    setLoading(true);
+    try {
+      const groupData = await groupService.getGroup(groupID);
+      setSelectedGroup(groupData.group || null);
+
+      const membersData = await groupService.getGroupMembers(groupID);
+      setSelectedGroupMembers(membersData.members || []);
+
+      if (groupData.group?.is_member) {
+        const eventsData = await groupService.getGroupEvents(groupID);
+        setSelectedGroupEvents(eventsData.events || []);
+        await Promise.all([loadGroupMessages(groupID), loadGroupPosts(groupID)]);
+      } else {
+        setSelectedGroupEvents([]);
+        setSelectedGroupPosts([]);
+        setGroupMessages([]);
+      }
+
+      setStatus("Opened group " + (groupData.group?.title || "") + ".");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateGroup(event) {
+    event.preventDefault();
+    if (!groupForm.title.trim()) {
+      setStatus("Group title is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const data = await groupService.createGroup({
+        title: groupForm.title,
+        description: groupForm.description,
+      });
+      setGroupForm(initialGroupForm);
+      await Promise.all([loadGroups(), loadMyGroups()]);
+      if (data.group?.id) {
+        await openGroup(data.group.id);
+      }
+      setStatus(data.message || "Group created.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleRequestJoinGroup(groupID) {
+    setLoading(true);
+    try {
+      const data = await groupService.requestJoinGroup(groupID);
+      await loadGroups();
+      await loadGroupJoinRequests();
+      setStatus(data.message || "Join request sent.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleInviteToGroup(event) {
+    event.preventDefault();
+    if (!selectedGroup?.id) {
+      setStatus("Open a group first.");
+      return;
+    }
+    if (!groupInviteLogin.trim()) {
+      setStatus("Enter a username or email to invite.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const targetUser = await resolveUser(groupInviteLogin);
+      const data = await groupService.inviteToGroup(selectedGroup.id, { invited_user_id: targetUser.id });
+      setGroupInviteLogin("");
+      setStatus(data.message || "Group invitation sent.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleGroupInvitationDecision(invitationID, action) {
+    setLoading(true);
+    try {
+      const data = await groupService.decideInvitation(invitationID, action);
+      await Promise.all([loadGroupInvitations(), loadGroups(), loadMyGroups()]);
+      if (selectedGroup?.id) {
+        await openGroup(selectedGroup.id);
+      }
+      setStatus(data.message || "Invitation updated.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleGroupJoinRequestDecision(requestID, action) {
+    setLoading(true);
+    try {
+      const data = await groupService.decideJoinRequest(requestID, action);
+      await Promise.all([loadGroupJoinRequests(), loadGroups(), loadMyGroups()]);
+      if (selectedGroup?.id) {
+        await openGroup(selectedGroup.id);
+      }
+      setStatus(data.message || "Join request updated.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateGroupEvent(event) {
+    event.preventDefault();
+    if (!selectedGroup?.id) {
+      setStatus("Open a group first.");
+      return;
+    }
+    if (!groupEventForm.title.trim() || !groupEventForm.event_time.trim()) {
+      setStatus("Event title and time are required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const data = await groupService.createGroupEvent(selectedGroup.id, groupEventForm);
+      setGroupEventForm(initialGroupEventForm);
+      await openGroup(selectedGroup.id);
+      setStatus(data.message || "Group event created.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateGroupPost(event) {
+    event.preventDefault();
+    if (!selectedGroup?.id) {
+      setStatus("Open a group first.");
+      return;
+    }
+    if (!groupPostForm.content.trim() && !groupPostForm.image_file) {
+      setStatus("Group post content or image is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append("content", groupPostForm.content.trim());
+      if (groupPostForm.image_file) {
+        formData.append("image", groupPostForm.image_file);
+      }
+      const data = await groupService.createGroupPost(selectedGroup.id, formData);
+      if (data.post) {
+        setSelectedGroupPosts((prev) => [data.post, ...prev]);
+      } else {
+        await loadGroupPosts(selectedGroup.id);
+      }
+      setGroupPostForm(initialGroupPostForm);
+      setStatus("Group post created.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteGroupPost(postID) {
+    setLoading(true);
+    try {
+      await groupService.deleteGroupPost(postID);
+      setSelectedGroupPosts((prev) => prev.filter((post) => Number(post.id) !== Number(postID)));
+      setStatus("Group post deleted.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function toggleGroupPostComments(postID) {
+    const isOpen = Boolean(groupPostOpenComments[postID]);
+    if (isOpen) {
+      setGroupPostOpenComments((prev) => ({ ...prev, [postID]: false }));
+      return;
+    }
+    setGroupPostOpenComments((prev) => ({ ...prev, [postID]: true }));
+    if (!groupPostCommentsByPost[postID]) {
+      await loadGroupPostComments(postID, { silent: true });
+    }
+  }
+
+  async function handleCreateGroupPostComment(postID, event) {
+    event.preventDefault();
+    const draft = groupPostCommentDrafts[postID] || { content: "", image_file: null };
+    if (!draft.content.trim() && !draft.image_file) {
+      setStatus("Comment content or image is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      formData.append("content", draft.content.trim());
+      if (draft.image_file) {
+        formData.append("image", draft.image_file);
+      }
+      const data = await groupService.createGroupPostComment(postID, formData);
+      if (data.comment) {
+        setGroupPostCommentsByPost((prev) => ({ ...prev, [postID]: [...(prev[postID] || []), data.comment] }));
+      }
+      setGroupPostCommentDrafts((prev) => ({ ...prev, [postID]: { content: "", image_file: null } }));
+      setGroupPostOpenComments((prev) => ({ ...prev, [postID]: true }));
+      setStatus("Group post comment created.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleEventResponse(eventID, response) {
+    setLoading(true);
+    try {
+      const data = await groupService.respondEvent(eventID, { response });
+      if (selectedGroup?.id) {
+        await openGroup(selectedGroup.id);
+      }
+      setStatus(data.message || "Event response saved.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSendGroupMessage(event) {
+    event.preventDefault();
+    if (!selectedGroup?.id) {
+      setStatus("Open a group first.");
+      return;
+    }
+    if (!groupChatForm.content.trim()) {
+      setStatus("Write a group message before sending.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const data = await groupService.sendGroupMessage(selectedGroup.id, { content: groupChatForm.content });
+      if (data.message) {
+        setGroupMessages((prev) => [...prev, data.message]);
+      }
+      setGroupChatForm(initialGroupChatForm);
+      setStatus("Group message sent.");
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function updateGroupFormField(event) {
+    const { name, value } = event.target;
+    setGroupForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
+
+  function updateGroupEventField(event) {
+    const { name, value } = event.target;
+    setGroupEventForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
+
+  function updateGroupPostField(event) {
+    const { name, value, files, type } = event.target;
+    setGroupPostForm((prev) => ({
+      ...prev,
+      [name]: type === "file" ? files?.[0] || null : value,
+    }));
+  }
+
+  function updateGroupPostCommentDraft(postID, event) {
+    const { name, value, files, type } = event.target;
+    setGroupPostCommentDrafts((prev) => ({
+      ...prev,
+      [postID]: {
+        ...(prev[postID] || { content: "", image_file: null }),
+        [name]: type === "file" ? files?.[0] || null : value,
+      },
+    }));
+  }
+
+  function updateGroupChatField(event) {
+    const { name, value } = event.target;
+    setGroupChatForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
+
+  function updateRegisterField(event) {
+    const { name, value, type, checked, files } = event.target;
+    setRegisterForm((prev) => ({
+      ...prev,
+      [name]: type === "file" ? files?.[0] || null : type === "checkbox" ? checked : value,
+    }));
+  }
+
+  function updateLoginField(event) {
+    const { name, value } = event.target;
+    setLoginForm((prev) => ({
+      ...prev,
+      [name]: value,
+    }));
+  }
+
+  function updatePostField(event) {
+    const { name, value, files, type } = event.target;
+    setPostForm((prev) => ({
+      ...prev,
+      [name]: type === "file" ? files?.[0] || null : value,
+    }));
+  }
+
+  function updateCommentDraft(postID, event) {
+    const { name, value, files, type } = event.target;
+    setCommentDrafts((prev) => ({
+      ...prev,
+      [postID]: {
+        ...(prev[postID] || { content: "", image_file: null }),
+        [name]: type === "file" ? files?.[0] || null : value,
+      },
+    }));
+  }
+
+  function updateChatField(event) {
+    const { name, value } = event.target;
+    if (name === "target_login") {
+      setChatMessages([]);
+      setChatHasMore(false);
+      setChatOffset(0);
+    }
+    setChatForm((prev) => ({
+      ...prev,
+      target_user_id: name === "target_login" ? "" : prev.target_user_id,
+      [name]: value,
+    }));
+  }
+
+  function updateEditProfileField(event) {
+    const { name, value, checked, files, type } = event.target;
+    setEditProfileForm((prev) => ({
+      ...prev,
+      [name]: type === "checkbox" ? checked : type === "file" ? files?.[0] || null : value,
+    }));
+  }
+
+  async function openChatWithUser(user) {
+    setLoading(true);
+    try {
+      await loadPrivateChatPage(user.id);
+      setChatForm((prev) => ({
+        ...prev,
+        target_user_id: String(user.id),
+        target_login: user.nickname || user.email,
+      }));
+      setStatus(`Opened chat with ${user.nickname || user.email}.`);
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (!sessionReady) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-card loading-card">
+          <p className="eyebrow">Circle</p>
+          <h1>Loading</h1>
+        </section>
+      </main>
+    );
+  }
+
+  const authView =
+    path === "/register" ? (
+      <RegisterPage
+        form={registerForm}
+        loading={loading}
+        onChange={updateRegisterField}
+        onSubmit={handleRegister}
+        onNavigate={navigate}
+      />
+    ) : (
+      <LoginPage
+        form={loginForm}
+        loading={loading}
+        onChange={updateLoginField}
+        onSubmit={handleLogin}
+        onNavigate={navigate}
+      />
+    );
+
+  let authedView;
+  if (path === "/profile") {
+    authedView = (
+      <ProfilePage
+        currentUser={currentUser}
+        myProfile={myProfile}
+        myPosts={myPosts}
+        myFollowers={myFollowers}
+        myFollowing={myFollowing}
+        editProfileForm={editProfileForm}
+        loading={loading}
+        onEditProfileField={updateEditProfileField}
+        onUpdateProfile={handleUpdateProfile}
+        onDeletePost={handleDeletePost}
+        onOpenPost={openPostDrawer}
+        onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
+        onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
+      />
+    );
+  } else if (profileListMatch) {
+    authedView = (
+      <ProfileListPage
+        currentUser={currentUser}
+        title={profileListMatch[2] === "followers" ? "Followers" : "Following"}
+        users={profileList}
+        loading={profileListLoading}
+        onBack={() => navigate(`/people/${profileListMatch[1]}`)}
+        onOpenProfile={(userID) => navigate(`/people/${userID}`)}
+      />
+    );
+  } else if (path === "/groups") {
+    authedView = (
+      <GroupsPage
+        currentUser={currentUser}
+        myFollowers={myFollowers}
+        myFollowing={myFollowing}
+        groups={groups}
+        myGroups={myGroups}
+        groupInvitations={groupInvitations}
+        groupJoinRequests={groupJoinRequests}
+        selectedGroup={selectedGroup}
+        selectedGroupMembers={selectedGroupMembers}
+        selectedGroupEvents={selectedGroupEvents}
+        selectedGroupPosts={selectedGroupPosts}
+        groupPostCommentsByPost={groupPostCommentsByPost}
+        groupPostOpenComments={groupPostOpenComments}
+        groupPostCommentDrafts={groupPostCommentDrafts}
+        groupPostCommentLoading={groupPostCommentLoading}
+        groupMessages={groupMessages}
+        groupForm={groupForm}
+        groupEventForm={groupEventForm}
+        groupPostForm={groupPostForm}
+        groupChatForm={groupChatForm}
+        groupInviteLogin={groupInviteLogin}
+        loading={loading}
+        onGroupFormChange={updateGroupFormField}
+        onGroupEventChange={updateGroupEventField}
+        onGroupPostChange={updateGroupPostField}
+        onGroupPostCommentDraftChange={updateGroupPostCommentDraft}
+        onGroupChatChange={updateGroupChatField}
+        onGroupInviteLoginChange={setGroupInviteLogin}
+        onCreateGroup={handleCreateGroup}
+        onOpenGroup={openGroup}
+        onRequestJoin={handleRequestJoinGroup}
+        onInviteUser={handleInviteToGroup}
+        onInvitationDecision={handleGroupInvitationDecision}
+        onJoinRequestDecision={handleGroupJoinRequestDecision}
+        onCreateEvent={handleCreateGroupEvent}
+        onCreateGroupPost={handleCreateGroupPost}
+        onDeleteGroupPost={handleDeleteGroupPost}
+        onToggleGroupPostComments={toggleGroupPostComments}
+        onCreateGroupPostComment={handleCreateGroupPostComment}
+        onRespondEvent={handleEventResponse}
+        onSendGroupChat={handleSendGroupMessage}
+        onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
+        onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
+      />
+    );
+  } else if (path === "/messages") {
+    authedView = (
+      <ChatPage
+        currentUser={currentUser}
+        myFollowing={myFollowing}
+        chatForm={chatForm}
+        chatMessages={chatMessages}
+        chatHasMore={chatHasMore}
+        chatHistoryLoading={chatHistoryLoading}
+        isChatConnected={isChatConnected}
+        loading={loading}
+        onChatChange={updateChatField}
+        onLoadChat={handleLoadChat}
+        onLoadMoreMessages={loadMorePrivateMessages}
+        onSendChat={handleSendChat}
+        onOpenChatWithUser={openChatWithUser}
+      />
+    );
+  } else if (profileDetailID) {
+    authedView = (
+      <PublicProfilePage
+        currentUser={currentUser}
+        profile={viewedProfile}
+        loading={loading}
+        onBack={() => navigate("/")}
+        onFollow={handleFollowProfile}
+        onUnfollow={handleUnfollowProfile}
+        onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
+        onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
+      />
+    );
+  } else if (postDetailID) {
+    authedView = (
+      <PostDetailPage
+        post={postDetail}
+        postID={postDetailID}
+        currentUser={currentUser}
+        loading={loading}
+        comments={commentsByPost[postDetailID] || []}
+        draft={commentDrafts[postDetailID] || { content: "", image_file: null }}
+        commentsLoading={Boolean(commentLoading[postDetailID])}
+        onBack={() => navigate("/")}
+        onDeletePost={handleDeletePost}
+        onDraftChange={updateCommentDraft}
+        onLoadComments={loadCommentsForPost}
+        onSubmitComment={handleInlineCommentCreate}
+      />
+    );
+  } else if (path === "/notifications") {
+    authedView = (
+      <NotificationsPage
+        notifications={notifications}
+        unreadNotifications={unreadNotifications}
+        loading={loading}
+        onMarkRead={handleMarkNotificationRead}
+        onMarkAllRead={handleMarkAllNotificationsRead}
+      />
+    );
+  } else if (path === "/") {
+    authedView = (
+      <HomePage
+        currentUser={currentUser}
+        postForm={postForm}
+        feed={feed}
+        followTargetLogin={followTargetLogin}
+        pendingRequests={pendingRequests}
+        myFollowers={myFollowers}
+        myFollowing={myFollowing}
+        loading={loading}
+        onPostChange={updatePostField}
+        onCreatePost={handleCreatePost}
+        onDeletePost={handleDeletePost}
+        onOpenPost={openPostDrawer}
+        onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
+        onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
+        onFollowTargetChange={setFollowTargetLogin}
+        onFindProfile={handleFindProfile}
+        onRequestDecision={handleRequestDecision}
+        onOpenProfile={(userID) => navigate(`/people/${userID}`)}
+      />
+    );
+  } else {
+    authedView = <NotFoundPage onBack={() => navigate("/")} />;
+  }
+
+  return (
+    <main className={currentUser ? "app-shell" : "auth-shell"}>
+      {chatNotification ? (
+        <ChatNotification notification={chatNotification} onDismiss={dismissChatNotification} />
+      ) : null}
+      {visibleStatus ? <StatusPill status={visibleStatus} /> : null}
+
+      {currentUser ? (
+        <>
+          <SidebarTrigger onOpen={() => setSidebarOpen(true)} />
+          <Sidebar
+            currentUser={currentUser}
+            path={path}
+            unreadNotifications={unreadNotifications}
+            loading={loading}
+            open={sidebarOpen}
+            onNavigate={(nextPath) => {
+              navigate(nextPath);
+              setSidebarOpen(false);
+            }}
+            onLogout={handleLogout}
+            onMouseEnter={() => setSidebarOpen(true)}
+            onMouseLeave={() => setSidebarOpen(false)}
+          />
+        </>
+      ) : null}
+
+      <ProtectedRoute currentUser={currentUser} fallback={authView}>
+        {authedView}
+      </ProtectedRoute>
+
+      {currentUser && openPostID && drawerPost ? (
+        <PostDrawer
+          post={drawerPost}
+          postID={openPostID}
+          currentUser={currentUser}
+          loading={loading}
+          comments={commentsByPost[openPostID] || []}
+          draft={commentDrafts[openPostID] || { content: "", image_file: null }}
+          commentsLoading={Boolean(commentLoading[openPostID])}
+          onClose={closePostDrawer}
+          onDeletePost={async (id) => {
+            await handleDeletePost(id);
+            closePostDrawer();
+          }}
+          onDraftChange={updateCommentDraft}
+          onLoadComments={loadCommentsForPost}
+          onSubmitComment={handleInlineCommentCreate}
+        />
+      ) : null}
+    </main>
+  );
+}
