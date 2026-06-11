@@ -34,3 +34,5 @@ type UpdateProfileRequest struct {
 	AvatarURL string `json:"avatar_url"`
 	IsPrivate *bool  `json:"is_private"`
 }
+
+
