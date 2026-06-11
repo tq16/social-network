@@ -3,7 +3,7 @@ import { useEffect } from "react";
 
 import { Avatar } from "../components/common/Avatar";
 import { CommentSection } from "../components/posts/CommentSection";
-import { formatDate, postAuthorLabel, postAvatarUser } from "../utils/helpers";
+import { formatDate, postAuthorLabel, postAvatarUser } from "../utils/helpers.jsx";
 
 export function PostDetailPage({
   post,

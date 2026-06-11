@@ -65,6 +65,34 @@
   border-right: 1px solid var(--line);
 }
 
+.drawer-post-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.drawer-post-header .post-header {
+  min-width: 0;
+}
+
+.drawer-post-header .danger {
+  flex: 0 0 auto;
+}
+
+.drawer-comment-form {
+  display: grid;
+  gap: 0.85rem;
+  padding-top: 1rem;
+  margin-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.drawer-comment-form h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
 .drawer-comments {
   display: grid;
   gap: 0.9rem;

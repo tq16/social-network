@@ -2,10 +2,17 @@
 // and the user's posts.
 import { useState } from "react";
 
-import { LeftRail } from "../components/layout/LeftRail";
-import { PageHero } from "../components/common/PageHero";
+import { Avatar } from "../components/common/Avatar";
+import { MiniUserList } from "../components/common/MiniUserList";
 import { FeedList } from "../components/posts/PostCard";
-import { displayName } from "../utils/helpers";
+import { displayName } from "../utils/helpers.jsx";
+
+function profileHandle(user) {
+  if (user.nickname) {
+    return `@${user.nickname}`;
+  }
+  return user.email || "No handle";
+}
 
 export function ProfilePage({
   currentUser,
@@ -13,6 +20,7 @@ export function ProfilePage({
   myPosts,
   myFollowers,
   myFollowing,
+  pendingRequests,
   editProfileForm,
   loading,
   onEditProfileField,
@@ -21,67 +29,47 @@ export function ProfilePage({
   onOpenPost,
   onOpenFollowers,
   onOpenFollowing,
+  onRequestDecision,
+  onOpenProfile,
 }) {
   const [isEditOpen, setIsEditOpen] = useState(false);
 
   return (
-    <section className="social-layout">
-      <LeftRail
-        currentUser={currentUser}
-        followersCount={myFollowers.length}
-        followingCount={myFollowing.length}
-        onOpenFollowers={() => onOpenFollowers(currentUser.id)}
-        onOpenFollowing={() => onOpenFollowing(currentUser.id)}
-      />
+    <section className="profile-page-layout">
+      <main className="profile-main-column">
+        <article className="profile-hero-card">
+          <div className="profile-cover-banner" />
+          <div className="profile-hero-body">
+            <div className="profile-hero-top">
+              <Avatar user={currentUser} className="profile-hero-avatar" />
+              <button className="ghost-button profile-edit-button" type="button" onClick={() => setIsEditOpen(true)}>
+                Edit Profile
+              </button>
+            </div>
 
-      <section className="feed-column">
-        <PageHero
-          eyebrow="Profile"
-          title={displayName(currentUser)}
-          subtitle={currentUser.about_me || "Your profile is the public face of your account across feed, follow flow, and groups."}
-          stats={[
-            { label: "Posts", value: myPosts.length },
-            { label: "Followers", value: myFollowers.length },
-            { label: "Following", value: myFollowing.length },
-          ]}
-        />
-        <article className="side-card">
-          <div className="feed-header">
-            <h2>Profile details</h2>
-            <button className="ghost-button" type="button" onClick={() => setIsEditOpen(true)}>
-              Edit Profile
-            </button>
+            <div className="profile-identity">
+              <h1>{displayName(currentUser)}</h1>
+              <p>{profileHandle(currentUser)}</p>
+              <span className="visibility-pill">{myProfile?.is_private ? "Private profile" : "Public profile"}</span>
+            </div>
+
+            <p className="profile-hero-bio">{currentUser.about_me || "No bio yet."}</p>
+
+            <dl className="profile-social-counts">
+              <div>
+                <dt>Posts</dt>
+                <dd>{myPosts.length}</dd>
+              </div>
+              <button type="button" onClick={() => onOpenFollowers(currentUser.id)}>
+                <dt>Followers</dt>
+                <dd>{myFollowers.length}</dd>
+              </button>
+              <button type="button" onClick={() => onOpenFollowing(currentUser.id)}>
+                <dt>Following</dt>
+                <dd>{myFollowing.length}</dd>
+              </button>
+            </dl>
           </div>
-          <dl className="profile-meta profile-details">
-            <div>
-              <dt>First Name</dt>
-              <dd>{currentUser.first_name}</dd>
-            </div>
-            <div>
-              <dt>Last Name</dt>
-              <dd>{currentUser.last_name}</dd>
-            </div>
-            <div>
-              <dt>Nickname</dt>
-              <dd>{currentUser.nickname || "N/A"}</dd>
-            </div>
-            <div>
-              <dt>Email</dt>
-              <dd>{currentUser.email}</dd>
-            </div>
-            <div>
-              <dt>Date Of Birth</dt>
-              <dd>{currentUser.date_of_birth}</dd>
-            </div>
-            <div>
-              <dt>About</dt>
-              <dd>{currentUser.about_me || "No bio yet."}</dd>
-            </div>
-            <div>
-              <dt>Visibility</dt>
-              <dd>{myProfile?.is_private ? "Private" : "Public"}</dd>
-            </div>
-          </dl>
         </article>
 
         {isEditOpen ? (
@@ -136,15 +124,6 @@ export function ProfilePage({
                     onChange={onEditProfileField}
                   />
                 </label>
-                <label>
-                  Photo URL
-                  <input
-                    name="avatar_url"
-                    value={editProfileForm.avatar_url}
-                    onChange={onEditProfileField}
-                    placeholder="https://..."
-                  />
-                </label>
               </div>
               {editProfileForm.avatar_file ? (
                 <p className="inline-note">Selected: {editProfileForm.avatar_file.name}</p>
@@ -174,7 +153,7 @@ export function ProfilePage({
           </div>
         ) : null}
 
-        <article className="side-card">
+        <article className="profile-posts-card">
           <div className="feed-header">
             <div>
               <p className="eyebrow">Profile</p>
@@ -187,12 +166,62 @@ export function ProfilePage({
             onDeletePost={onDeletePost}
             loading={loading}
             onOpenPost={onOpenPost}
+            showOwnerMenu
+            useDotMeta
           />
         </article>
-      </section>
+      </main>
 
-      <aside className="right-rail">
-        <div className="side-card">
+      <aside className="profile-info-column">
+        <article className="profile-info-card">
+          <h3>About</h3>
+          <dl className="profile-info-list">
+            <div>
+              <dt>First Name</dt>
+              <dd>{currentUser.first_name || "N/A"}</dd>
+            </div>
+            <div>
+              <dt>Last Name</dt>
+              <dd>{currentUser.last_name || "N/A"}</dd>
+            </div>
+            <div>
+              <dt>Nickname</dt>
+              <dd>{currentUser.nickname || "N/A"}</dd>
+            </div>
+            <div>
+              <dt>Email</dt>
+              <dd>{currentUser.email}</dd>
+            </div>
+            <div>
+              <dt>Date Of Birth</dt>
+              <dd>{currentUser.date_of_birth || "N/A"}</dd>
+            </div>
+            <div>
+              <dt>Visibility</dt>
+              <dd>{myProfile?.is_private ? "Private" : "Public"}</dd>
+            </div>
+          </dl>
+        </article>
+
+        <article className="profile-info-card">
+          <h3>Stats</h3>
+          <div className="profile-stat-grid">
+            <span>
+              <strong>{myPosts.length}</strong>
+              Posts
+            </span>
+            <span>
+              <strong>{myFollowers.length}</strong>
+              Followers
+            </span>
+            <span>
+              <strong>{myFollowing.length}</strong>
+              Following
+            </span>
+          </div>
+        </article>
+
+        <article className="profile-info-card">
           <h3>Network</h3>
           <div className="stats-grid">
             <span>
@@ -204,7 +233,45 @@ export function ProfilePage({
               Following
             </span>
           </div>
-        </div>
+        </article>
+
+        <article className="profile-info-card">
+          <h3>Requests</h3>
+          {pendingRequests.length === 0 ? (
+            <p className="muted">No requests.</p>
+          ) : (
+            <div className="request-list">
+              {pendingRequests.map((request) => (
+                <div className="mini-request" key={request.id}>
+                  <p>{request.requester_name || request.nickname || request.email || "Someone"} wants to follow you.</p>
+                  <div className="button-row">
+                    <button
+                      className="primary-button"
+                      type="button"
+                      onClick={() => onRequestDecision(request.id, "accept")}
+                      disabled={loading}
+                    >
+                      Accept
+                    </button>
+                    <button
+                      className="ghost-button"
+                      type="button"
+                      onClick={() => onRequestDecision(request.id, "reject")}
+                      disabled={loading}
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+
+        <article className="profile-info-card">
+          <h3>Following</h3>
+          <MiniUserList users={myFollowing} onSelectUser={(user) => onOpenProfile(user.id)} actionLabel="View" />
+        </article>
       </aside>
     </section>
   );

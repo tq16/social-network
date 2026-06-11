@@ -1,15 +1,9 @@
-// Groups hub: profile rail + My Groups, create group, discover groups, the
-// open group detail panel, and the invites/requests rail.
-import { LeftRail } from "../components/layout/LeftRail";
-import { PageHero } from "../components/common/PageHero";
-import { GroupForm } from "../components/groups/GroupForm";
+// Groups hub: modern community index, discover cards, selected group modal.
 import { GroupCard } from "../components/groups/GroupCard";
 import { GroupDetailsPage } from "./GroupDetailsPage";
 
 export function GroupsPage({
   currentUser,
-  myFollowers,
-  myFollowing,
   groups,
   myGroups,
   groupInvitations,
@@ -23,19 +17,17 @@ export function GroupsPage({
   groupPostCommentDrafts,
   groupPostCommentLoading,
   groupMessages,
-  groupForm,
   groupEventForm,
   groupPostForm,
   groupChatForm,
   groupInviteLogin,
   loading,
-  onGroupFormChange,
   onGroupEventChange,
   onGroupPostChange,
   onGroupPostCommentDraftChange,
   onGroupChatChange,
   onGroupInviteLoginChange,
-  onCreateGroup,
+  onCloseGroup,
   onOpenGroup,
   onRequestJoin,
   onInviteUser,
@@ -48,121 +40,90 @@ export function GroupsPage({
   onCreateGroupPostComment,
   onRespondEvent,
   onSendGroupChat,
-  onOpenFollowers,
-  onOpenFollowing,
 }) {
-  const hasGroupSideWork = groupInvitations.length > 0 || groupJoinRequests.length > 0;
-
   return (
-    <section className={hasGroupSideWork ? "social-layout" : "social-layout groups-layout-focused"}>
-      <LeftRail
-        currentUser={currentUser}
-        followersCount={myFollowers.length}
-        followingCount={myFollowing.length}
-        onOpenFollowers={() => onOpenFollowers(currentUser.id)}
-        onOpenFollowing={() => onOpenFollowing(currentUser.id)}
-      >
-        <article className="side-card">
-          <div className="feed-header">
-            <div>
-              <p className="eyebrow">Groups</p>
-              <h2>My Groups</h2>
-            </div>
-          </div>
-          <div className="mini-list">
-            {myGroups.length === 0 ? (
-              <p className="muted">No groups joined yet.</p>
-            ) : (
-              myGroups.map((group) => (
-                <button key={group.id} className="group-list-item" type="button" onClick={() => onOpenGroup(group.id)}>
-                  <strong>{group.title}</strong>
-                  <span>{group.member_count} members</span>
-                </button>
-              ))
-            )}
-          </div>
-        </article>
-      </LeftRail>
+    <section className="groups-page-shell">
+      <header className="groups-hero">
+        <div className="groups-hero-copy">
+          <p className="eyebrow">Communities</p>
+          <h1>Groups</h1>
+          <p>Create, manage, and grow your communities.</p>
+        </div>
+        <div className="groups-stats">
+          <span>
+            <strong>{myGroups.length}</strong>
+            Joined Groups
+          </span>
+          <span>
+            <strong>{groupInvitations.length}</strong>
+            Invites
+          </span>
+          <span>
+            <strong>{groupJoinRequests.length}</strong>
+            Open Requests
+          </span>
+        </div>
+      </header>
 
-      <section className="feed-column">
-        <PageHero
-          eyebrow="Groups"
-          title={selectedGroup ? selectedGroup.title : "Build your circles"}
-          subtitle={selectedGroup ? (selectedGroup.description || "Coordinate posts, events, and live chat in one shared room.") : "Create groups, manage invites, and open focused spaces for members."}
-          stats={[
-            { label: "Joined", value: myGroups.length },
-            { label: "Invites", value: groupInvitations.length },
-            { label: "Open requests", value: groupJoinRequests.length },
-          ]}
-        />
-
-        <GroupForm form={groupForm} loading={loading} onChange={onGroupFormChange} onSubmit={onCreateGroup} />
-
-        <article className="side-card">
-          <div className="feed-header">
-            <div>
-              <p className="eyebrow">Browse</p>
-              <h2>Discover groups</h2>
-            </div>
+      <section className="groups-section">
+        <div className="groups-section-head">
+          <div>
+            <p className="eyebrow">Browse</p>
+            <h2>Discover Groups</h2>
           </div>
-          <div className="group-grid">
-            {groups.length === 0 ? (
-              <p className="muted">No groups yet.</p>
-            ) : (
-              groups.map((group) => (
-                <GroupCard
-                  key={group.id}
-                  group={group}
-                  loading={loading}
-                  onOpenGroup={onOpenGroup}
-                  onRequestJoin={onRequestJoin}
-                />
-              ))
-            )}
-          </div>
-        </article>
-
-        {selectedGroup ? (
-          <GroupDetailsPage
-            currentUser={currentUser}
-            selectedGroup={selectedGroup}
-            selectedGroupMembers={selectedGroupMembers}
-            selectedGroupEvents={selectedGroupEvents}
-            selectedGroupPosts={selectedGroupPosts}
-            groupPostCommentsByPost={groupPostCommentsByPost}
-            groupPostOpenComments={groupPostOpenComments}
-            groupPostCommentDrafts={groupPostCommentDrafts}
-            groupPostCommentLoading={groupPostCommentLoading}
-            groupMessages={groupMessages}
-            groupEventForm={groupEventForm}
-            groupPostForm={groupPostForm}
-            groupChatForm={groupChatForm}
-            groupInviteLogin={groupInviteLogin}
-            groupJoinRequests={groupJoinRequests}
-            loading={loading}
-            onGroupEventChange={onGroupEventChange}
-            onGroupPostChange={onGroupPostChange}
-            onGroupPostCommentDraftChange={onGroupPostCommentDraftChange}
-            onGroupChatChange={onGroupChatChange}
-            onGroupInviteLoginChange={onGroupInviteLoginChange}
-            onInviteUser={onInviteUser}
-            onCreateEvent={onCreateEvent}
-            onCreateGroupPost={onCreateGroupPost}
-            onDeleteGroupPost={onDeleteGroupPost}
-            onToggleGroupPostComments={onToggleGroupPostComments}
-            onCreateGroupPostComment={onCreateGroupPostComment}
-            onRespondEvent={onRespondEvent}
-            onSendGroupChat={onSendGroupChat}
-            onJoinRequestDecision={onJoinRequestDecision}
-          />
-        ) : null}
+        </div>
+        <div className="group-grid groups-card-grid">
+          {groups.length === 0 ? (
+            <article className="groups-empty-card">
+              <h3>No groups yet.</h3>
+              <p className="muted">Create the first community space.</p>
+            </article>
+          ) : (
+            groups.map((group) => (
+              <GroupCard
+                key={group.id}
+                group={group}
+                loading={loading}
+                onOpenGroup={onOpenGroup}
+                onRequestJoin={onRequestJoin}
+              />
+            ))
+          )}
+        </div>
       </section>
 
-      {hasGroupSideWork ? (
-        <aside className="right-rail">
+      <section className="groups-section">
+        <div className="groups-section-head">
+          <div>
+            <p className="eyebrow">Member spaces</p>
+            <h2>Your Groups</h2>
+          </div>
+        </div>
+        <div className="group-grid groups-card-grid">
+          {myGroups.length === 0 ? (
+            <article className="groups-empty-card">
+              <h3>No groups joined yet.</h3>
+              <p className="muted">Create a group or discover existing communities to join.</p>
+            </article>
+          ) : (
+            myGroups.map((group) => (
+              <GroupCard
+                key={group.id}
+                group={group}
+                loading={loading}
+                onOpenGroup={onOpenGroup}
+                onRequestJoin={onRequestJoin}
+              />
+            ))
+          )}
+        </div>
+      </section>
+
+      {groupInvitations.length > 0 || groupJoinRequests.length > 0 ? (
+        <section className="groups-work-grid">
           {groupInvitations.length > 0 ? (
-            <article className="side-card">
-              <div className="feed-header">
+            <article className="groups-panel-card">
+              <div className="groups-section-head">
                 <div>
                   <p className="eyebrow">Invitations</p>
                   <h2>Invites</h2>
@@ -183,8 +144,8 @@ export function GroupsPage({
           ) : null}
 
           {groupJoinRequests.length > 0 ? (
-            <article className="side-card">
-              <div className="feed-header">
+            <article className="groups-panel-card">
+              <div className="groups-section-head">
                 <div>
                   <p className="eyebrow">Owner tools</p>
                   <h2>Requests</h2>
@@ -203,7 +164,44 @@ export function GroupsPage({
               </div>
             </article>
           ) : null}
-        </aside>
+        </section>
+      ) : null}
+
+      {selectedGroup ? (
+        <GroupDetailsPage
+          currentUser={currentUser}
+          selectedGroup={selectedGroup}
+          selectedGroupMembers={selectedGroupMembers}
+          selectedGroupEvents={selectedGroupEvents}
+          selectedGroupPosts={selectedGroupPosts}
+          groupPostCommentsByPost={groupPostCommentsByPost}
+          groupPostOpenComments={groupPostOpenComments}
+          groupPostCommentDrafts={groupPostCommentDrafts}
+          groupPostCommentLoading={groupPostCommentLoading}
+          groupMessages={groupMessages}
+          groupEventForm={groupEventForm}
+          groupPostForm={groupPostForm}
+          groupChatForm={groupChatForm}
+          groupInviteLogin={groupInviteLogin}
+          groupJoinRequests={groupJoinRequests}
+          loading={loading}
+          onClose={onCloseGroup}
+          onGroupEventChange={onGroupEventChange}
+          onGroupPostChange={onGroupPostChange}
+          onGroupPostCommentDraftChange={onGroupPostCommentDraftChange}
+          onGroupChatChange={onGroupChatChange}
+          onGroupInviteLoginChange={onGroupInviteLoginChange}
+          onInviteUser={onInviteUser}
+          onCreateEvent={onCreateEvent}
+          onCreateGroupPost={onCreateGroupPost}
+          onDeleteGroupPost={onDeleteGroupPost}
+          onToggleGroupPostComments={onToggleGroupPostComments}
+          onCreateGroupPostComment={onCreateGroupPostComment}
+          onRespondEvent={onRespondEvent}
+          onSendGroupChat={onSendGroupChat}
+          onJoinRequestDecision={onJoinRequestDecision}
+          onRequestJoin={onRequestJoin}
+        />
       ) : null}
     </section>
   );

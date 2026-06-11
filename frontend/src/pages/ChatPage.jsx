@@ -1,7 +1,7 @@
 // Private messaging page: conversation sidebar + chat window.
 import { Avatar } from "../components/common/Avatar";
 import { ChatWindow } from "../components/chat/ChatWindow";
-import { userLabel } from "../utils/helpers";
+import { userLabel } from "../utils/helpers.jsx";
 
 export function ChatPage({
   currentUser,

@@ -1,5 +1,5 @@
 // Profile, user lookup, follow graph, and follow-request endpoints.
-import { request } from "./api";
+import { request } from "./api.jsx";
 
 export function getMyProfile() {
   return request("/profile/me");

@@ -1,5 +1,5 @@
 // Feed, posts and post-comment endpoints.
-import { request } from "./api";
+import { request } from "./api.jsx";
 
 export function getFeed() {
   return request("/feed");

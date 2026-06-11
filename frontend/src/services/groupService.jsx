@@ -1,6 +1,6 @@
 // All /api/group* endpoints: groups, members, events, posts, comments,
 // invitations, join-requests and group chat.
-import { request } from "./api";
+import { request } from "./api.jsx";
 
 export function getGroups() {
   return request("/api/groups");

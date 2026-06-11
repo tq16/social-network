@@ -1,6 +1,6 @@
 // Followers / Following list for a given user.
 import { Avatar } from "../components/common/Avatar";
-import { userLabel } from "../utils/helpers";
+import { userLabel } from "../utils/helpers.jsx";
 
 export function ProfileListPage({ currentUser, title, users, loading, onBack, onOpenProfile }) {
   return (

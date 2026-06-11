@@ -3,7 +3,7 @@
 // closes it when the mouse leaves the panel.
 import { Avatar } from "../common/Avatar";
 import { BellIcon, HomeIcon, MessageIcon, UserIcon, UsersIcon } from "../icons";
-import { displayName } from "../../utils/helpers";
+import { displayName } from "../../utils/helpers.jsx";
 
 const NAV_ITEMS = [
   { path: "/", label: "Home", Icon: HomeIcon },
@@ -19,6 +19,7 @@ export function Sidebar({
   unreadNotifications,
   loading,
   open,
+  onCreatePost,
   onNavigate,
   onLogout,
   onMouseEnter,
@@ -38,6 +39,12 @@ export function Sidebar({
           <span>{currentUser.email}</span>
         </span>
       </button>
+
+      {onCreatePost ? (
+        <button className="sidebar-create-post" type="button" onClick={onCreatePost} disabled={loading}>
+          Create Post
+        </button>
+      ) : null}
 
       <nav className="sidebar-nav">
         {NAV_ITEMS.map(({ path: itemPath, label, Icon }) => (

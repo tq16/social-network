@@ -1,5 +1,5 @@
 // Authentication endpoints: /auth/* (session, login, register, logout).
-import { request } from "./api";
+import { request } from "./api.jsx";
 
 export function getMe() {
   return request("/auth/me");

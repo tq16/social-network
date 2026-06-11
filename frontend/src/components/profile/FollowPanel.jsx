@@ -69,7 +69,7 @@ export function FollowPanel({
 
         <section className="people-section">
           <h4>Following</h4>
-          <MiniUserList title="Following" users={myFollowing} onSelectUser={(user) => onOpenProfile(user.id)} actionLabel="View" />
+          <MiniUserList users={myFollowing} onSelectUser={(user) => onOpenProfile(user.id)} actionLabel="View" />
         </section>
       </article>
     </div>

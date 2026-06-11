@@ -1,7 +1,7 @@
 // Notification endpoints (/api/notifications*).
 // Added alongside the other domain services so every fetch call lives in
 // services/ as required.
-import { request } from "./api";
+import { request } from "./api.jsx";
 
 export function getNotifications() {
   return request("/api/notifications");

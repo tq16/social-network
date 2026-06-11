@@ -1,7 +1,7 @@
 // Compact profile summary card (avatar, cover, follower/following counts).
 // This is the former ProfileCard component, used in the left rail and pages.
 import { Avatar } from "../common/Avatar";
-import { displayName } from "../../utils/helpers";
+import { displayName } from "../../utils/helpers.jsx";
 
 export function ProfileHeader({ user, followersCount = 0, followingCount = 0, onOpenFollowers, onOpenFollowing }) {
   return (

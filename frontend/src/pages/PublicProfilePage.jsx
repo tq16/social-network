@@ -1,7 +1,7 @@
 // Another user's profile, with privacy-aware details and follow actions.
 import { Avatar } from "../components/common/Avatar";
 import { FollowButton } from "../components/profile/FollowButton";
-import { displayName } from "../utils/helpers";
+import { displayName } from "../utils/helpers.jsx";
 
 export function PublicProfilePage({
   currentUser,

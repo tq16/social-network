@@ -8,8 +8,8 @@
 // deep links and redirects behave exactly as before.
 import { useEffect, useRef, useState } from "react";
 
-import { useAuth } from "../hooks/useAuth";
-import { useWebSocket } from "../hooks/useWebSocket";
+import { useAuth } from "../hooks/useAuth.jsx";
+import { useWebSocket } from "../hooks/useWebSocket.jsx";
 import {
   CHAT_PAGE_SIZE,
   getCurrentPath,
@@ -23,20 +23,20 @@ import {
   initialRegisterForm,
   shouldShowStatus,
   userLabel,
-} from "../utils/helpers";
+} from "../utils/helpers.jsx";
 
-import * as postService from "../services/postService";
-import * as profileService from "../services/profileService";
-import * as groupService from "../services/groupService";
-import * as chatService from "../services/chatService";
-import * as notificationService from "../services/notificationService";
+import * as postService from "../services/postService.jsx";
+import * as profileService from "../services/profileService.jsx";
+import * as groupService from "../services/groupService.jsx";
+import * as chatService from "../services/chatService.jsx";
+import * as notificationService from "../services/notificationService.jsx";
 
-import { Sidebar } from "../components/layout/Sidebar";
-import { SidebarTrigger } from "../components/layout/SidebarTrigger";
+import { AppLayout } from "../components/layout/AppLayout";
 import { ProtectedRoute } from "../components/layout/ProtectedRoute";
 import { StatusPill } from "../components/common/StatusPill";
 import { ChatNotification } from "../components/common/ChatNotification";
 import { PostDrawer } from "../components/posts/PostDrawer";
+import { CreateGroupModal } from "../components/groups/CreateGroupModal";
 
 import { LoginPage } from "../pages/LoginPage";
 import { RegisterPage } from "../pages/RegisterPage";
@@ -69,7 +69,6 @@ export function AppRoutes() {
     last_name: "",
     nickname: "",
     about_me: "",
-    avatar_url: "",
     avatar_file: null,
     is_private: false,
   });
@@ -116,7 +115,8 @@ export function AppRoutes() {
   const [chatOffset, setChatOffset] = useState(0);
   const [chatHistoryLoading, setChatHistoryLoading] = useState(false);
   const [chatNotification, setChatNotification] = useState(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isCreatePostOpen, setIsCreatePostOpen] = useState(false);
+  const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [openPostID, setOpenPostID] = useState("");
   const statusTimerRef = useRef(null);
   const notificationTimerRef = useRef(null);
@@ -349,7 +349,6 @@ export function AppRoutes() {
       last_name: myProfile.last_name || "",
       nickname: myProfile.nickname || "",
       about_me: myProfile.about_me || "",
-      avatar_url: myProfile.avatar_url || "",
       avatar_file: null,
       is_private: Boolean(myProfile.is_private),
     });
@@ -409,6 +408,44 @@ export function AppRoutes() {
 
   function closePostDrawer() {
     setOpenPostID("");
+  }
+
+  function closeGroup() {
+    setSelectedGroup(null);
+    setSelectedGroupMembers([]);
+    setSelectedGroupEvents([]);
+    setSelectedGroupPosts([]);
+    setGroupMessages([]);
+    setGroupPostCommentsByPost({});
+    setGroupPostOpenComments({});
+    setGroupPostCommentDrafts({});
+    setGroupPostCommentLoading({});
+  }
+
+  function openCreatePostFromAction() {
+    setIsCreatePostOpen(true);
+    if (path !== "/") {
+      navigate("/");
+    }
+  }
+
+  function openCreateGroupFromAction() {
+    setIsCreateGroupOpen(true);
+  }
+
+  function openCreateEventFromAction() {
+    navigate("/groups");
+
+    if (selectedGroup?.is_member) {
+      return;
+    }
+
+    if (myGroups[0]?.id) {
+      void openGroup(myGroups[0].id);
+      return;
+    }
+
+    showTemporaryStatus("Join or create a group before creating an event.");
   }
 
   function senderNameForNotification(message) {
@@ -527,7 +564,7 @@ export function AppRoutes() {
     event.preventDefault();
     if (!postForm.content.trim() && !postForm.image_file) {
       setStatus("Post content or image is required.");
-      return;
+      return false;
     }
 
     setLoading(true);
@@ -560,8 +597,10 @@ export function AppRoutes() {
       if (currentUser) {
         await loadMyPosts(currentUser.id);
       }
+      return true;
     } catch (error) {
       setStatus(error.message);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -837,7 +876,6 @@ export function AppRoutes() {
       formData.append("last_name", editProfileForm.last_name.trim());
       formData.append("nickname", editProfileForm.nickname.trim());
       formData.append("about_me", editProfileForm.about_me.trim());
-      formData.append("avatar_url", editProfileForm.avatar_url.trim());
       formData.append("is_private", String(Boolean(editProfileForm.is_private)));
       if (editProfileForm.avatar_file) {
         formData.append("avatar_file", editProfileForm.avatar_file);
@@ -1006,7 +1044,7 @@ export function AppRoutes() {
     event.preventDefault();
     if (!groupForm.title.trim()) {
       setStatus("Group title is required.");
-      return;
+      return false;
     }
 
     setLoading(true);
@@ -1021,10 +1059,20 @@ export function AppRoutes() {
         await openGroup(data.group.id);
       }
       setStatus(data.message || "Group created.");
+      return true;
     } catch (error) {
       setStatus(error.message);
+      return false;
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleCreateGroupModalSubmit(event) {
+    const didCreate = await handleCreateGroup(event);
+    if (didCreate) {
+      setIsCreateGroupOpen(false);
+      navigate("/groups");
     }
   }
 
@@ -1406,6 +1454,7 @@ export function AppRoutes() {
         myPosts={myPosts}
         myFollowers={myFollowers}
         myFollowing={myFollowing}
+        pendingRequests={pendingRequests}
         editProfileForm={editProfileForm}
         loading={loading}
         onEditProfileField={updateEditProfileField}
@@ -1414,6 +1463,8 @@ export function AppRoutes() {
         onOpenPost={openPostDrawer}
         onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
         onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
+        onRequestDecision={handleRequestDecision}
+        onOpenProfile={(userID) => navigate(`/people/${userID}`)}
       />
     );
   } else if (profileListMatch) {
@@ -1446,19 +1497,17 @@ export function AppRoutes() {
         groupPostCommentDrafts={groupPostCommentDrafts}
         groupPostCommentLoading={groupPostCommentLoading}
         groupMessages={groupMessages}
-        groupForm={groupForm}
         groupEventForm={groupEventForm}
         groupPostForm={groupPostForm}
         groupChatForm={groupChatForm}
         groupInviteLogin={groupInviteLogin}
         loading={loading}
-        onGroupFormChange={updateGroupFormField}
         onGroupEventChange={updateGroupEventField}
         onGroupPostChange={updateGroupPostField}
         onGroupPostCommentDraftChange={updateGroupPostCommentDraft}
         onGroupChatChange={updateGroupChatField}
         onGroupInviteLoginChange={setGroupInviteLogin}
-        onCreateGroup={handleCreateGroup}
+        onCloseGroup={closeGroup}
         onOpenGroup={openGroup}
         onRequestJoin={handleRequestJoinGroup}
         onInviteUser={handleInviteToGroup}
@@ -1541,19 +1590,18 @@ export function AppRoutes() {
         feed={feed}
         followTargetLogin={followTargetLogin}
         pendingRequests={pendingRequests}
-        myFollowers={myFollowers}
         myFollowing={myFollowing}
         loading={loading}
         onPostChange={updatePostField}
         onCreatePost={handleCreatePost}
         onDeletePost={handleDeletePost}
         onOpenPost={openPostDrawer}
-        onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
-        onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
         onFollowTargetChange={setFollowTargetLogin}
         onFindProfile={handleFindProfile}
         onRequestDecision={handleRequestDecision}
         onOpenProfile={(userID) => navigate(`/people/${userID}`)}
+        isComposerOpen={isCreatePostOpen}
+        onCloseCreatePost={() => setIsCreatePostOpen(false)}
       />
     );
   } else {
@@ -1567,29 +1615,35 @@ export function AppRoutes() {
       ) : null}
       {visibleStatus ? <StatusPill status={visibleStatus} /> : null}
 
-      {currentUser ? (
-        <>
-          <SidebarTrigger onOpen={() => setSidebarOpen(true)} />
-          <Sidebar
+      <ProtectedRoute currentUser={currentUser} fallback={authView}>
+        {currentUser ? (
+          <AppLayout
             currentUser={currentUser}
             path={path}
             unreadNotifications={unreadNotifications}
             loading={loading}
-            open={sidebarOpen}
-            onNavigate={(nextPath) => {
-              navigate(nextPath);
-              setSidebarOpen(false);
-            }}
+            onCreateGroup={openCreateGroupFromAction}
+            onCreatePost={openCreatePostFromAction}
+            onCreateEvent={openCreateEventFromAction}
+            onNavigate={navigate}
             onLogout={handleLogout}
-            onMouseEnter={() => setSidebarOpen(true)}
-            onMouseLeave={() => setSidebarOpen(false)}
-          />
-        </>
-      ) : null}
-
-      <ProtectedRoute currentUser={currentUser} fallback={authView}>
-        {authedView}
+          >
+            {authedView}
+          </AppLayout>
+        ) : (
+          authedView
+        )}
       </ProtectedRoute>
+
+      {currentUser && isCreateGroupOpen ? (
+        <CreateGroupModal
+          form={groupForm}
+          loading={loading}
+          onChange={updateGroupFormField}
+          onSubmit={handleCreateGroupModalSubmit}
+          onClose={() => setIsCreateGroupOpen(false)}
+        />
+      ) : null}
 
       {currentUser && openPostID && drawerPost ? (
         <PostDrawer

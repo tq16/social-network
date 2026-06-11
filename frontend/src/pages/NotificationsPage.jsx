@@ -1,5 +1,5 @@
 // Activity / notifications list.
-import { formatDate } from "../utils/helpers";
+import { formatDate } from "../utils/helpers.jsx";
 
 export function NotificationsPage({
   notifications,

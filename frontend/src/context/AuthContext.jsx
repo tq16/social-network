@@ -7,8 +7,8 @@
 // used to live inside App.jsx.
 import { createContext, useCallback, useEffect, useState } from "react";
 
-import * as authService from "../services/authService";
-import { getMyProfile } from "../services/profileService";
+import * as authService from "../services/authService.jsx";
+import { getMyProfile } from "../services/profileService.jsx";
 
 export const AuthContext = createContext(null);
 
