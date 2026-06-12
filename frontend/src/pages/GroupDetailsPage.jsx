@@ -77,7 +77,7 @@ export function GroupDetailsPage({
       return undefined;
     }
 
-    const timeoutId = window.setTimeout(() => setRenderDetailsPanel(false), 700);
+    const timeoutId = window.setTimeout(() => setRenderDetailsPanel(false), 410);
     return () => window.clearTimeout(timeoutId);
   }, [isDetailsOpen]);
 
@@ -87,7 +87,7 @@ export function GroupDetailsPage({
       return undefined;
     }
 
-    const timeoutId = window.setTimeout(() => setRenderChatPanel(false), 700);
+    const timeoutId = window.setTimeout(() => setRenderChatPanel(false), 410);
     return () => window.clearTimeout(timeoutId);
   }, [isChatOpen]);
 
@@ -95,28 +95,30 @@ export function GroupDetailsPage({
     return (
       <section className="group-space-layout">
         {renderDetailsPanel ? (
-          <aside className={isDetailsOpen ? "details-panel is-open" : "details-panel is-closing"} aria-label="Group details">
-            <button className="group-slider-close" type="button" onClick={() => setIsDetailsOpen(false)} aria-label="Close group details">
-              X
-            </button>
-            <div className="group-panel-body">
-              <GroupMetaCard group={selectedGroup} creator={creator} />
-              <section className="group-modal-panel">
-                <h3>Send Invite</h3>
-                <form className="tool-form" onSubmit={onInviteUser}>
-                  <input value={groupInviteLogin} onChange={(event) => onGroupInviteLoginChange(event.target.value)} placeholder="Username or email" />
-                  <button className="primary-button" type="submit" disabled={loading}>Send invite</button>
-                </form>
-              </section>
-              <GroupMembersSection members={selectedGroupMembers} />
-              <section className="group-modal-panel">
-                <h3>Actions</h3>
-                <button className="ghost-button danger" type="button" disabled title="No existing backend endpoint is available for leaving groups.">
-                  Exit Group
-                </button>
-              </section>
-            </div>
-          </aside>
+          <div className="details-panel-slot">
+            <aside className={isDetailsOpen ? "details-panel" : "details-panel is-closing"} aria-label="Group details">
+              <button className="group-slider-close" type="button" onClick={() => setIsDetailsOpen(false)} aria-label="Close group details">
+                X
+              </button>
+              <div className="group-panel-body">
+                <GroupMetaCard group={selectedGroup} creator={creator} />
+                <section className="group-modal-panel">
+                  <h3>Send Invite</h3>
+                  <form className="tool-form" onSubmit={onInviteUser}>
+                    <input value={groupInviteLogin} onChange={(event) => onGroupInviteLoginChange(event.target.value)} placeholder="Username or email" />
+                    <button className="primary-button" type="submit" disabled={loading}>Send invite</button>
+                  </form>
+                </section>
+                <GroupMembersSection members={selectedGroupMembers} />
+                <section className="group-modal-panel">
+                  <h3>Actions</h3>
+                  <button className="ghost-button danger" type="button" disabled title="No existing backend endpoint is available for leaving groups.">
+                    Exit Group
+                  </button>
+                </section>
+              </div>
+            </aside>
+          </div>
         ) : null}
 
         <main className="group-space-main">
@@ -158,20 +160,22 @@ export function GroupDetailsPage({
         </main>
 
         {renderChatPanel ? (
-          <aside className={isChatOpen ? "chat-panel is-open" : "chat-panel is-closing"} aria-label="Group chat">
-            <button className="group-slider-close" type="button" onClick={() => setIsChatOpen(false)} aria-label="Close group chat">
-              X
-            </button>
-            <GroupChatSection
-              currentUser={currentUser}
-              messages={groupMessages}
-              groupChatForm={groupChatForm}
-              loading={loading}
-              onGroupChatChange={onGroupChatChange}
-              onSendGroupChat={onSendGroupChat}
-              variant="slider"
-            />
-          </aside>
+          <div className="chat-panel-slot">
+            <aside className={isChatOpen ? "chat-panel" : "chat-panel is-closing"} aria-label="Group chat">
+              <button className="group-slider-close" type="button" onClick={() => setIsChatOpen(false)} aria-label="Close group chat">
+                X
+              </button>
+              <GroupChatSection
+                currentUser={currentUser}
+                messages={groupMessages}
+                groupChatForm={groupChatForm}
+                loading={loading}
+                onGroupChatChange={onGroupChatChange}
+                onSendGroupChat={onSendGroupChat}
+                variant="slider"
+              />
+            </aside>
+          </div>
         ) : null}
       </section>
     );
