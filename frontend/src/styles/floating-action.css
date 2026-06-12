@@ -72,3 +72,153 @@
   background: rgba(124, 58, 237, 0.16);
   color: #fff;
 }
+
+.event-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 82;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(2, 6, 18, 0.68);
+  backdrop-filter: blur(10px);
+  animation: groups-fade-in 180ms ease both;
+}
+
+.event-create-modal {
+  position: relative;
+  display: grid;
+  gap: 1rem;
+  width: min(620px, 100%);
+  max-height: min(88vh, 820px);
+  overflow: auto;
+  padding: clamp(1.1rem, 2.5vw, 1.5rem);
+  border: 1px solid rgba(124, 152, 214, 0.28);
+  border-radius: 24px;
+  background:
+    radial-gradient(420px 260px at 18% 0%, rgba(124, 58, 237, 0.18), transparent 62%),
+    radial-gradient(320px 220px at 100% 26%, rgba(37, 99, 235, 0.12), transparent 66%),
+    linear-gradient(180deg, rgba(10, 15, 26, 0.94), rgba(5, 9, 18, 0.9));
+  box-shadow:
+    0 0 0 1px rgba(124, 58, 237, 0.08),
+    0 32px 90px rgba(2, 6, 18, 0.66),
+    0 0 92px rgba(124, 58, 237, 0.16);
+  backdrop-filter: blur(24px);
+  animation: groups-scale-in 200ms ease both;
+}
+
+.event-modal-head {
+  display: grid;
+  gap: 0.35rem;
+  padding-right: 3rem;
+}
+
+.event-modal-head h2 {
+  margin: 0;
+  color: #f4f7ff;
+  font-size: clamp(1.6rem, 3vw, 2.15rem);
+}
+
+.event-modal-head p:last-child {
+  margin: 0;
+  color: #9fb0cc;
+}
+
+.event-group-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.post-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.event-group-card {
+  display: grid;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 1rem;
+  border: 1px solid rgba(96, 122, 168, 0.22);
+  border-radius: 16px;
+  background: rgba(10, 15, 26, 0.58);
+  color: #dce7ff;
+  box-shadow: none;
+  text-align: left;
+}
+
+.event-group-card strong {
+  color: #f4f7ff;
+  font-size: 1.05rem;
+}
+
+.event-group-card span {
+  color: #9fb0cc;
+}
+
+.event-group-card small {
+  width: fit-content;
+  padding: 0.3rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(124, 58, 237, 0.18);
+  color: #dac8ff;
+  font-weight: 800;
+}
+
+.event-group-card:hover:not(:disabled),
+.event-group-card:focus-visible {
+  transform: translateY(-2px);
+  border-color: rgba(124, 58, 237, 0.42);
+  background: rgba(124, 58, 237, 0.13);
+  outline: none;
+}
+
+.event-empty-card {
+  padding: 1rem;
+  border: 1px solid rgba(96, 122, 168, 0.22);
+  border-radius: 16px;
+  background: rgba(10, 15, 26, 0.58);
+  color: #dce7ff;
+}
+
+.event-modal-form,
+.event-modal-form label {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.event-modal-form {
+  gap: 0.9rem;
+}
+
+.event-modal-form label {
+  color: #b7c4dd;
+  font-weight: 800;
+}
+
+.event-modal-form input,
+.event-modal-form textarea {
+  border-color: rgba(96, 122, 168, 0.25);
+  background: rgba(10, 15, 26, 0.7);
+}
+
+.event-modal-form input:focus,
+.event-modal-form textarea:focus {
+  border-color: rgba(124, 58, 237, 0.6);
+  box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.14);
+  background: rgba(13, 19, 33, 0.9);
+}
+
+.event-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.65rem;
+}
+
+@media (max-width: 640px) {
+  .post-choice-grid {
+    grid-template-columns: 1fr;
+  }
+}

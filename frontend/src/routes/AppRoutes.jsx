@@ -36,7 +36,10 @@ import { ProtectedRoute } from "../components/layout/ProtectedRoute";
 import { StatusPill } from "../components/common/StatusPill";
 import { ChatNotification } from "../components/common/ChatNotification";
 import { PostDrawer } from "../components/posts/PostDrawer";
+import { CreatePostChoiceModal } from "../components/posts/CreatePostChoiceModal";
 import { CreateGroupModal } from "../components/groups/CreateGroupModal";
+import { CreateEventModal } from "../components/groups/CreateEventModal";
+import { CreateGroupPostModal } from "../components/groups/CreateGroupPostModal";
 
 import { LoginPage } from "../pages/LoginPage";
 import { RegisterPage } from "../pages/RegisterPage";
@@ -46,6 +49,7 @@ import { ProfileListPage } from "../pages/ProfileListPage";
 import { PublicProfilePage } from "../pages/PublicProfilePage";
 import { PostDetailPage } from "../pages/PostDetailPage";
 import { GroupsPage } from "../pages/GroupsPage";
+import { GroupSpacePage } from "../pages/GroupSpacePage";
 import { ChatPage } from "../pages/ChatPage";
 import { NotificationsPage } from "../pages/NotificationsPage";
 import { NotFoundPage } from "../pages/NotFoundPage";
@@ -116,12 +120,16 @@ export function AppRoutes() {
   const [chatHistoryLoading, setChatHistoryLoading] = useState(false);
   const [chatNotification, setChatNotification] = useState(null);
   const [isCreatePostOpen, setIsCreatePostOpen] = useState(false);
+  const [isCreatePostChoiceOpen, setIsCreatePostChoiceOpen] = useState(false);
+  const [isCreateGroupPostOpen, setIsCreateGroupPostOpen] = useState(false);
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
+  const [isCreateEventOpen, setIsCreateEventOpen] = useState(false);
   const [openPostID, setOpenPostID] = useState("");
   const statusTimerRef = useRef(null);
   const notificationTimerRef = useRef(null);
   const visibleStatus = shouldShowStatus(status) ? status : "";
   const postDetailID = path.match(/^\/post\/(\d+)$/)?.[1] || "";
+  const groupSpaceID = path.match(/^\/groups\/(\d+)$/)?.[1] || "";
   const profileDetailID = path.match(/^\/people\/(\d+)$/)?.[1] || "";
   const profileListMatch = path.match(/^\/people\/(\d+)\/(followers|following)$/);
   const postDetail = postDetailID
@@ -340,6 +348,14 @@ export function AppRoutes() {
   }, [currentUser, sessionReady, path]);
 
   useEffect(() => {
+    if (!currentUser || !sessionReady || !groupSpaceID) {
+      return;
+    }
+
+    void openGroupSpace(groupSpaceID);
+  }, [currentUser, sessionReady, groupSpaceID]);
+
+  useEffect(() => {
     if (!myProfile) {
       return;
     }
@@ -423,10 +439,18 @@ export function AppRoutes() {
   }
 
   function openCreatePostFromAction() {
+    setIsCreatePostChoiceOpen(true);
+  }
+
+  function openGeneralPostComposer() {
+    setIsCreatePostChoiceOpen(false);
     setIsCreatePostOpen(true);
-    if (path !== "/") {
-      navigate("/");
-    }
+    navigate("/");
+  }
+
+  function openGroupPostComposer() {
+    setIsCreatePostChoiceOpen(false);
+    setIsCreateGroupPostOpen(true);
   }
 
   function openCreateGroupFromAction() {
@@ -434,18 +458,7 @@ export function AppRoutes() {
   }
 
   function openCreateEventFromAction() {
-    navigate("/groups");
-
-    if (selectedGroup?.is_member) {
-      return;
-    }
-
-    if (myGroups[0]?.id) {
-      void openGroup(myGroups[0].id);
-      return;
-    }
-
-    showTemporaryStatus("Join or create a group before creating an event.");
+    setIsCreateEventOpen(true);
   }
 
   function senderNameForNotification(message) {
@@ -1033,10 +1046,26 @@ export function AppRoutes() {
       }
 
       setStatus("Opened group " + (groupData.group?.title || "") + ".");
+      return groupData.group || null;
     } catch (error) {
       setStatus(error.message);
+      return null;
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function openGroupFromCard(groupID) {
+    const group = await openGroup(groupID);
+    if (group?.is_member) {
+      navigate(`/groups/${group.id}`);
+    }
+  }
+
+  async function openGroupSpace(groupID) {
+    const group = await openGroup(groupID);
+    if (group && !group.is_member) {
+      navigate("/groups", true);
     }
   }
 
@@ -1146,39 +1175,50 @@ export function AppRoutes() {
     }
   }
 
-  async function handleCreateGroupEvent(event) {
+  async function handleCreateGroupEvent(event, targetGroupID = selectedGroup?.id) {
     event.preventDefault();
-    if (!selectedGroup?.id) {
+    if (!targetGroupID) {
       setStatus("Open a group first.");
-      return;
+      return false;
     }
     if (!groupEventForm.title.trim() || !groupEventForm.event_time.trim()) {
       setStatus("Event title and time are required.");
-      return;
+      return false;
     }
 
     setLoading(true);
     try {
-      const data = await groupService.createGroupEvent(selectedGroup.id, groupEventForm);
+      const data = await groupService.createGroupEvent(targetGroupID, groupEventForm);
       setGroupEventForm(initialGroupEventForm);
-      await openGroup(selectedGroup.id);
+      if (Number(selectedGroup?.id) === Number(targetGroupID)) {
+        await openGroup(targetGroupID);
+      }
       setStatus(data.message || "Group event created.");
+      return true;
     } catch (error) {
       setStatus(error.message);
+      return false;
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleCreateGroupPost(event) {
+  async function handleCreateEventModalSubmit(event, groupID) {
+    const didCreate = await handleCreateGroupEvent(event, groupID);
+    if (didCreate) {
+      setIsCreateEventOpen(false);
+    }
+  }
+
+  async function handleCreateGroupPost(event, targetGroupID = selectedGroup?.id) {
     event.preventDefault();
-    if (!selectedGroup?.id) {
+    if (!targetGroupID) {
       setStatus("Open a group first.");
-      return;
+      return false;
     }
     if (!groupPostForm.content.trim() && !groupPostForm.image_file) {
       setStatus("Group post content or image is required.");
-      return;
+      return false;
     }
 
     setLoading(true);
@@ -1188,18 +1228,27 @@ export function AppRoutes() {
       if (groupPostForm.image_file) {
         formData.append("image", groupPostForm.image_file);
       }
-      const data = await groupService.createGroupPost(selectedGroup.id, formData);
-      if (data.post) {
+      const data = await groupService.createGroupPost(targetGroupID, formData);
+      if (data.post && Number(selectedGroup?.id) === Number(targetGroupID)) {
         setSelectedGroupPosts((prev) => [data.post, ...prev]);
-      } else {
-        await loadGroupPosts(selectedGroup.id);
+      } else if (Number(selectedGroup?.id) === Number(targetGroupID)) {
+        await loadGroupPosts(targetGroupID);
       }
       setGroupPostForm(initialGroupPostForm);
       setStatus("Group post created.");
+      return true;
     } catch (error) {
       setStatus(error.message);
+      return false;
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleCreateGroupPostModalSubmit(event, groupID) {
+    const didCreate = await handleCreateGroupPost(event, groupID);
+    if (didCreate) {
+      setIsCreateGroupPostOpen(false);
     }
   }
 
@@ -1478,6 +1527,44 @@ export function AppRoutes() {
         onOpenProfile={(userID) => navigate(`/people/${userID}`)}
       />
     );
+  } else if (groupSpaceID) {
+    authedView = (
+      <GroupSpacePage
+        groupID={groupSpaceID}
+        currentUser={currentUser}
+        selectedGroup={selectedGroup}
+        selectedGroupMembers={selectedGroupMembers}
+        selectedGroupEvents={selectedGroupEvents}
+        selectedGroupPosts={selectedGroupPosts}
+        groupPostCommentsByPost={groupPostCommentsByPost}
+        groupPostOpenComments={groupPostOpenComments}
+        groupPostCommentDrafts={groupPostCommentDrafts}
+        groupPostCommentLoading={groupPostCommentLoading}
+        groupMessages={groupMessages}
+        groupEventForm={groupEventForm}
+        groupPostForm={groupPostForm}
+        groupChatForm={groupChatForm}
+        groupInviteLogin={groupInviteLogin}
+        groupJoinRequests={groupJoinRequests}
+        loading={loading}
+        onBack={() => navigate("/groups")}
+        onGroupEventChange={updateGroupEventField}
+        onGroupPostChange={updateGroupPostField}
+        onGroupPostCommentDraftChange={updateGroupPostCommentDraft}
+        onGroupChatChange={updateGroupChatField}
+        onGroupInviteLoginChange={setGroupInviteLogin}
+        onInviteUser={handleInviteToGroup}
+        onCreateEvent={handleCreateGroupEvent}
+        onCreateGroupPost={handleCreateGroupPost}
+        onDeleteGroupPost={handleDeleteGroupPost}
+        onToggleGroupPostComments={toggleGroupPostComments}
+        onCreateGroupPostComment={handleCreateGroupPostComment}
+        onRespondEvent={handleEventResponse}
+        onSendGroupChat={handleSendGroupMessage}
+        onJoinRequestDecision={handleGroupJoinRequestDecision}
+        onRequestJoin={handleRequestJoinGroup}
+      />
+    );
   } else if (path === "/groups") {
     authedView = (
       <GroupsPage
@@ -1508,7 +1595,7 @@ export function AppRoutes() {
         onGroupChatChange={updateGroupChatField}
         onGroupInviteLoginChange={setGroupInviteLogin}
         onCloseGroup={closeGroup}
-        onOpenGroup={openGroup}
+        onOpenGroup={openGroupFromCard}
         onRequestJoin={handleRequestJoinGroup}
         onInviteUser={handleInviteToGroup}
         onInvitationDecision={handleGroupInvitationDecision}
@@ -1642,6 +1729,36 @@ export function AppRoutes() {
           onChange={updateGroupFormField}
           onSubmit={handleCreateGroupModalSubmit}
           onClose={() => setIsCreateGroupOpen(false)}
+        />
+      ) : null}
+
+      {currentUser && isCreatePostChoiceOpen ? (
+        <CreatePostChoiceModal
+          onGeneralPost={openGeneralPostComposer}
+          onGroupPost={openGroupPostComposer}
+          onClose={() => setIsCreatePostChoiceOpen(false)}
+        />
+      ) : null}
+
+      {currentUser && isCreateGroupPostOpen ? (
+        <CreateGroupPostModal
+          groups={myGroups}
+          form={groupPostForm}
+          loading={loading}
+          onChange={updateGroupPostField}
+          onSubmit={handleCreateGroupPostModalSubmit}
+          onClose={() => setIsCreateGroupPostOpen(false)}
+        />
+      ) : null}
+
+      {currentUser && isCreateEventOpen ? (
+        <CreateEventModal
+          groups={myGroups}
+          form={groupEventForm}
+          loading={loading}
+          onChange={updateGroupEventField}
+          onSubmit={handleCreateEventModalSubmit}
+          onClose={() => setIsCreateEventOpen(false)}
         />
       ) : null}
 

@@ -167,7 +167,7 @@ export function GroupsPage({
         </section>
       ) : null}
 
-      {selectedGroup ? (
+      {selectedGroup && !selectedGroup.is_member ? (
         <GroupDetailsPage
           currentUser={currentUser}
           selectedGroup={selectedGroup}

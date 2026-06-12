@@ -1,9 +1,8 @@
 // Selected group modal. Members see posts, events, chat and member tools;
 // non-members see only group metadata plus the existing join-request action.
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { Avatar } from "../components/common/Avatar";
-import { MessageBubble } from "../components/chat/MessageBubble";
 import {
   commentAuthorLabel,
   commentAvatarUser,
@@ -45,7 +44,12 @@ export function GroupDetailsPage({
   onSendGroupChat,
   onJoinRequestDecision,
   onRequestJoin,
+  variant = "modal",
 }) {
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [renderDetailsPanel, setRenderDetailsPanel] = useState(false);
+  const [renderChatPanel, setRenderChatPanel] = useState(false);
   const relevantJoinRequests = selectedGroup
     ? groupJoinRequests.filter((request) => Number(request.group_id) === Number(selectedGroup.id))
     : [];
@@ -53,6 +57,10 @@ export function GroupDetailsPage({
   const isMember = Boolean(selectedGroup.is_member);
 
   useEffect(() => {
+    if (variant !== "modal") {
+      return undefined;
+    }
+
     function handleKeyDown(event) {
       if (event.key === "Escape") {
         onClose();
@@ -61,96 +69,215 @@ export function GroupDetailsPage({
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [onClose, variant]);
 
-  return (
-    <div className="group-detail-backdrop" onMouseDown={onClose} role="presentation">
-      <section
-        className={isMember ? "group-detail-modal member" : "group-detail-modal join"}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="group-detail-title"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <button className="group-modal-close" type="button" onClick={onClose} aria-label="Close group details">
-          X
-        </button>
+  useEffect(() => {
+    if (isDetailsOpen) {
+      setRenderDetailsPanel(true);
+      return undefined;
+    }
 
-        <header className="group-detail-header">
-          <span className="group-icon" aria-hidden="true">
-            {selectedGroup.title?.[0]?.toUpperCase() || "G"}
-          </span>
-          <div>
-            <p className="eyebrow">{isMember ? "Group space" : "Group preview"}</p>
-            <h2 id="group-detail-title">{selectedGroup.title}</h2>
-            <p>{selectedGroup.description || "No description yet."}</p>
-          </div>
-        </header>
+    const timeoutId = window.setTimeout(() => setRenderDetailsPanel(false), 700);
+    return () => window.clearTimeout(timeoutId);
+  }, [isDetailsOpen]);
 
-        {isMember ? (
-          <div className="group-detail-grid">
-            <main className="group-detail-main">
-              <GroupPostsSection
-                currentUser={currentUser}
-                posts={selectedGroupPosts}
-                groupPostForm={groupPostForm}
-                commentsByPost={groupPostCommentsByPost}
-                openComments={groupPostOpenComments}
-                commentDrafts={groupPostCommentDrafts}
-                commentLoading={groupPostCommentLoading}
-                loading={loading}
-                onCreateGroupPost={onCreateGroupPost}
-                onGroupPostChange={onGroupPostChange}
-                onToggleGroupPostComments={onToggleGroupPostComments}
-                onDeleteGroupPost={onDeleteGroupPost}
-                onCreateGroupPostComment={onCreateGroupPostComment}
-                onGroupPostCommentDraftChange={onGroupPostCommentDraftChange}
-              />
+  useEffect(() => {
+    if (isChatOpen) {
+      setRenderChatPanel(true);
+      return undefined;
+    }
 
-              <GroupChatSection
-                messages={groupMessages}
-                groupChatForm={groupChatForm}
-                loading={loading}
-                onGroupChatChange={onGroupChatChange}
-                onSendGroupChat={onSendGroupChat}
-              />
-            </main>
+    const timeoutId = window.setTimeout(() => setRenderChatPanel(false), 700);
+    return () => window.clearTimeout(timeoutId);
+  }, [isChatOpen]);
 
-            <aside className="group-detail-side">
+  if (variant === "page" && isMember) {
+    return (
+      <section className="group-space-layout">
+        {renderDetailsPanel ? (
+          <aside className={isDetailsOpen ? "details-panel is-open" : "details-panel is-closing"} aria-label="Group details">
+            <button className="group-slider-close" type="button" onClick={() => setIsDetailsOpen(false)} aria-label="Close group details">
+              X
+            </button>
+            <div className="group-panel-body">
               <GroupMetaCard group={selectedGroup} creator={creator} />
-              <GroupEventsSection
-                events={selectedGroupEvents}
-                groupEventForm={groupEventForm}
-                loading={loading}
-                onGroupEventChange={onGroupEventChange}
-                onCreateEvent={onCreateEvent}
-                onRespondEvent={onRespondEvent}
-              />
-              <GroupMembersSection members={selectedGroupMembers} />
               <section className="group-modal-panel">
-                <h3>Actions</h3>
+                <h3>Send Invite</h3>
                 <form className="tool-form" onSubmit={onInviteUser}>
                   <input value={groupInviteLogin} onChange={(event) => onGroupInviteLoginChange(event.target.value)} placeholder="Username or email" />
                   <button className="primary-button" type="submit" disabled={loading}>Send invite</button>
                 </form>
+              </section>
+              <GroupMembersSection members={selectedGroupMembers} />
+              <section className="group-modal-panel">
+                <h3>Actions</h3>
                 <button className="ghost-button danger" type="button" disabled title="No existing backend endpoint is available for leaving groups.">
                   Exit Group
                 </button>
               </section>
-              {selectedGroup.is_creator && relevantJoinRequests.length > 0 ? (
-                <GroupRequestsSection requests={relevantJoinRequests} loading={loading} onJoinRequestDecision={onJoinRequestDecision} />
-              ) : null}
-            </aside>
-          </div>
-        ) : (
-          <div className="group-join-preview">
-            <GroupMetaCard group={selectedGroup} creator={creator} />
-            <button className="primary-button" type="button" onClick={() => onRequestJoin(selectedGroup.id)} disabled={loading}>
-              Request to Join
+            </div>
+          </aside>
+        ) : null}
+
+        <main className="group-space-main">
+          <header className="group-detail-header group-space-header">
+            <span className="group-icon" aria-hidden="true">
+              {selectedGroup.title?.[0]?.toUpperCase() || "G"}
+            </span>
+            <div>
+              <p className="eyebrow">Group space</p>
+              <h2 id="group-detail-title">{selectedGroup.title}</h2>
+              <p>{selectedGroup.description || "No description yet."}</p>
+            </div>
+            <div className="group-space-actions" aria-label="Group actions">
+              <button className="ghost-button" type="button" onClick={onClose}>
+                Back to Groups
+              </button>
+              <button className="ghost-button" type="button" onClick={() => setIsDetailsOpen((isOpen) => !isOpen)}>
+                Group Details
+              </button>
+              <button className="ghost-button" type="button" onClick={() => setIsChatOpen((isOpen) => !isOpen)}>
+                Open Chat
+              </button>
+            </div>
+          </header>
+          <GroupPostsSection
+            currentUser={currentUser}
+            posts={selectedGroupPosts}
+            commentsByPost={groupPostCommentsByPost}
+            openComments={groupPostOpenComments}
+            commentDrafts={groupPostCommentDrafts}
+            commentLoading={groupPostCommentLoading}
+            loading={loading}
+            showForm={false}
+            onToggleGroupPostComments={onToggleGroupPostComments}
+            onDeleteGroupPost={onDeleteGroupPost}
+            onCreateGroupPostComment={onCreateGroupPostComment}
+            onGroupPostCommentDraftChange={onGroupPostCommentDraftChange}
+          />
+        </main>
+
+        {renderChatPanel ? (
+          <aside className={isChatOpen ? "chat-panel is-open" : "chat-panel is-closing"} aria-label="Group chat">
+            <button className="group-slider-close" type="button" onClick={() => setIsChatOpen(false)} aria-label="Close group chat">
+              X
             </button>
-          </div>
-        )}
+            <GroupChatSection
+              currentUser={currentUser}
+              messages={groupMessages}
+              groupChatForm={groupChatForm}
+              loading={loading}
+              onGroupChatChange={onGroupChatChange}
+              onSendGroupChat={onSendGroupChat}
+              variant="slider"
+            />
+          </aside>
+        ) : null}
       </section>
+    );
+  }
+
+  const content = (
+    <section
+      className={[
+        variant === "page" ? "group-detail-page-card" : "group-detail-modal",
+        isMember ? "member" : "join",
+      ].join(" ")}
+      role={variant === "modal" ? "dialog" : undefined}
+      aria-modal={variant === "modal" ? "true" : undefined}
+      aria-labelledby="group-detail-title"
+      onMouseDown={variant === "modal" ? (event) => event.stopPropagation() : undefined}
+    >
+      {variant === "modal" ? (
+        <button className="group-modal-close" type="button" onClick={onClose} aria-label="Close group details">
+          X
+        </button>
+      ) : null}
+
+      <header className="group-detail-header">
+        <span className="group-icon" aria-hidden="true">
+          {selectedGroup.title?.[0]?.toUpperCase() || "G"}
+        </span>
+        <div>
+          <p className="eyebrow">{isMember ? "Group space" : "Group preview"}</p>
+          <h2 id="group-detail-title">{selectedGroup.title}</h2>
+          <p>{selectedGroup.description || "No description yet."}</p>
+        </div>
+      </header>
+
+      {isMember ? (
+        <div className="group-detail-grid">
+          <main className="group-detail-main">
+            <GroupPostsSection
+              currentUser={currentUser}
+              posts={selectedGroupPosts}
+              groupPostForm={groupPostForm}
+              commentsByPost={groupPostCommentsByPost}
+              openComments={groupPostOpenComments}
+              commentDrafts={groupPostCommentDrafts}
+              commentLoading={groupPostCommentLoading}
+              loading={loading}
+              onCreateGroupPost={onCreateGroupPost}
+              onGroupPostChange={onGroupPostChange}
+              onToggleGroupPostComments={onToggleGroupPostComments}
+              onDeleteGroupPost={onDeleteGroupPost}
+              onCreateGroupPostComment={onCreateGroupPostComment}
+              onGroupPostCommentDraftChange={onGroupPostCommentDraftChange}
+            />
+
+            <GroupChatSection
+              messages={groupMessages}
+              groupChatForm={groupChatForm}
+              loading={loading}
+              onGroupChatChange={onGroupChatChange}
+              onSendGroupChat={onSendGroupChat}
+            />
+          </main>
+
+          <aside className="group-detail-side">
+            <GroupMetaCard group={selectedGroup} creator={creator} />
+            <GroupEventsSection
+              events={selectedGroupEvents}
+              groupEventForm={groupEventForm}
+              loading={loading}
+              onGroupEventChange={onGroupEventChange}
+              onCreateEvent={onCreateEvent}
+              onRespondEvent={onRespondEvent}
+            />
+            <GroupMembersSection members={selectedGroupMembers} />
+            <section className="group-modal-panel">
+              <h3>Actions</h3>
+              <form className="tool-form" onSubmit={onInviteUser}>
+                <input value={groupInviteLogin} onChange={(event) => onGroupInviteLoginChange(event.target.value)} placeholder="Username or email" />
+                <button className="primary-button" type="submit" disabled={loading}>Send invite</button>
+              </form>
+              <button className="ghost-button danger" type="button" disabled title="No existing backend endpoint is available for leaving groups.">
+                Exit Group
+              </button>
+            </section>
+            {selectedGroup.is_creator && relevantJoinRequests.length > 0 ? (
+              <GroupRequestsSection requests={relevantJoinRequests} loading={loading} onJoinRequestDecision={onJoinRequestDecision} />
+            ) : null}
+          </aside>
+        </div>
+      ) : (
+        <div className="group-join-preview">
+          <GroupMetaCard group={selectedGroup} creator={creator} />
+          <button className="primary-button" type="button" onClick={() => onRequestJoin(selectedGroup.id)} disabled={loading}>
+            Request to Join
+          </button>
+        </div>
+      )}
+    </section>
+  );
+
+  if (variant === "page") {
+    return content;
+  }
+
+  return (
+    <div className="group-detail-backdrop" onMouseDown={onClose} role="presentation">
+      {content}
     </div>
   );
 }
@@ -159,6 +286,10 @@ function GroupMetaCard({ group, creator }) {
   return (
     <section className="group-modal-panel">
       <h3>Group Details</h3>
+      <div className="group-details-summary">
+        <strong>{group.title}</strong>
+        <p>{group.description || "No description yet."}</p>
+      </div>
       <dl className="group-meta-list">
         <div>
           <dt>Members</dt>
@@ -182,7 +313,7 @@ function GroupMetaCard({ group, creator }) {
 function GroupPostsSection({
   currentUser,
   posts,
-  groupPostForm,
+  groupPostForm = { content: "", image_file: null },
   commentsByPost,
   openComments,
   commentDrafts,
@@ -194,17 +325,20 @@ function GroupPostsSection({
   onDeleteGroupPost,
   onCreateGroupPostComment,
   onGroupPostCommentDraftChange,
+  showForm = true,
 }) {
   return (
-    <section className="group-modal-panel">
+    <section className="group-modal-panel group-posts-section">
       <div className="feed-header">
         <h3>Group Posts</h3>
       </div>
-      <form className="tool-form" onSubmit={onCreateGroupPost}>
-        <textarea name="content" value={groupPostForm.content} onChange={onGroupPostChange} rows="3" placeholder="Share something with the group" />
-        <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onGroupPostChange} />
-        <button className="primary-button" type="submit" disabled={loading}>Create group post</button>
-      </form>
+      {showForm ? (
+        <form className="tool-form" onSubmit={onCreateGroupPost}>
+          <textarea name="content" value={groupPostForm.content} onChange={onGroupPostChange} rows="3" placeholder="Share something with the group" />
+          <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onGroupPostChange} />
+          <button className="primary-button" type="submit" disabled={loading}>Create group post</button>
+        </form>
+      ) : null}
       <div className="feed-list">
         {posts.length === 0 ? (
           <p className="muted">No posts yet.</p>
@@ -267,7 +401,43 @@ function GroupPostsSection({
   );
 }
 
-function GroupChatSection({ messages, groupChatForm, loading, onGroupChatChange, onSendGroupChat }) {
+function GroupChatSection({ currentUser, messages, groupChatForm, loading, onGroupChatChange, onSendGroupChat, variant = "card" }) {
+  if (variant === "slider") {
+    return (
+      <section className="group-chat-panel">
+        <header className="group-chat-panel-head">
+          <h3>Group Chat</h3>
+        </header>
+        <div className="group-chat-messages">
+          {messages.length === 0 ? (
+            <p className="muted">No messages yet.</p>
+          ) : (
+            messages.map((message) => {
+              const isMine = Number(message.sender_id) === Number(currentUser.id);
+              return (
+                <article className={isMine ? "group-chat-bubble mine" : "group-chat-bubble"} key={message.id}>
+                  {!isMine ? <strong>{message.sender_name || "Unknown user"}</strong> : null}
+                  <p>{message.content}</p>
+                  <span>{formatDate(message.created_at)}</span>
+                </article>
+              );
+            })
+          )}
+        </div>
+        <form className="group-chat-input" onSubmit={onSendGroupChat}>
+          <textarea
+            name="content"
+            value={groupChatForm.content}
+            onChange={onGroupChatChange}
+            rows="2"
+            placeholder="Message"
+          />
+          <button className="primary-button" type="submit" disabled={loading}>Send</button>
+        </form>
+      </section>
+    );
+  }
+
   return (
     <section className="group-modal-panel">
       <div className="feed-header">
@@ -278,12 +448,11 @@ function GroupChatSection({ messages, groupChatForm, loading, onGroupChatChange,
           <p className="muted">No messages yet.</p>
         ) : (
           messages.map((message) => (
-            <MessageBubble
-              key={message.id}
-              name={message.sender_name || "Unknown user"}
-              content={message.content}
-              createdAt={message.created_at}
-            />
+            <div className="chat-message" key={message.id}>
+              <strong>{message.sender_name || "Unknown user"}</strong>
+              <p>{message.content}</p>
+              <span>{formatDate(message.created_at)}</span>
+            </div>
           ))
         )}
       </div>
