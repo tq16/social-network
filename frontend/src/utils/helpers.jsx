@@ -58,6 +58,7 @@ export const initialGroupEventForm = {
   title: "",
   description: "",
   event_time: "",
+  voting_duration_seconds: "3600",
 };
 
 export const initialGroupChatForm = {

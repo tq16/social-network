@@ -369,11 +369,11 @@ func (r *Repository) AddMember(groupID, userID int64, role string) error {
 	return nil
 }
 
-func (r *Repository) CreateEvent(groupID, creatorID int64, title, description string, eventTime time.Time) (GroupEvent, error) {
+func (r *Repository) CreateEvent(groupID, creatorID int64, title, description string, eventTime, votingExpiresAt time.Time) (GroupEvent, error) {
 	result, err := r.DB.Exec(`
-		INSERT INTO group_events (group_id, creator_id, title, description, event_time)
-		VALUES (?, ?, ?, ?, ?)
-	`, groupID, creatorID, title, description, eventTime.UTC().Format(sqliteTimeLayout))
+		INSERT INTO group_events (group_id, creator_id, title, description, event_time, voting_expires_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, groupID, creatorID, title, description, eventTime.UTC().Format(sqliteTimeLayout), votingExpiresAt.UTC().Format(sqliteTimeLayout))
 	if err != nil {
 		return GroupEvent{}, fmt.Errorf("create group event: %w", err)
 	}
@@ -397,11 +397,22 @@ func (r *Repository) ListEvents(groupID, viewerID int64) ([]GroupEvent, error) {
 			ge.event_time,
 			ge.created_at,
 			ge.updated_at,
+			COALESCE(ge.voting_expires_at, ''),
 			COALESCE(u.nickname, ''),
 			u.first_name,
 			u.last_name,
 			u.email,
-			COALESCE(er.response, '')
+			COALESCE(er.response, ''),
+			(
+				SELECT COUNT(*)
+				FROM event_responses responses
+				WHERE responses.event_id = ge.id AND responses.response = 'going'
+			),
+			(
+				SELECT COUNT(*)
+				FROM event_responses responses
+				WHERE responses.event_id = ge.id AND responses.response = 'not_going'
+			)
 		FROM group_events ge
 		JOIN users u ON u.id = ge.creator_id
 		LEFT JOIN event_responses er ON er.event_id = ge.id AND er.user_id = ?
@@ -427,11 +438,22 @@ func (r *Repository) GetEvent(eventID, viewerID int64) (GroupEvent, error) {
 			ge.event_time,
 			ge.created_at,
 			ge.updated_at,
+			COALESCE(ge.voting_expires_at, ''),
 			COALESCE(u.nickname, ''),
 			u.first_name,
 			u.last_name,
 			u.email,
-			COALESCE(er.response, '')
+			COALESCE(er.response, ''),
+			(
+				SELECT COUNT(*)
+				FROM event_responses responses
+				WHERE responses.event_id = ge.id AND responses.response = 'going'
+			),
+			(
+				SELECT COUNT(*)
+				FROM event_responses responses
+				WHERE responses.event_id = ge.id AND responses.response = 'not_going'
+			)
 		FROM group_events ge
 		JOIN users u ON u.id = ge.creator_id
 		LEFT JOIN event_responses er ON er.event_id = ge.id AND er.user_id = ?
@@ -445,8 +467,30 @@ func (r *Repository) GetEvent(eventID, viewerID int64) (GroupEvent, error) {
 	return event, nil
 }
 
-func (r *Repository) SetEventResponse(eventID, userID int64, response string) error {
-	_, err := r.DB.Exec(`
+func (r *Repository) SetEventResponse(eventID, userID int64, response string) (GroupEvent, bool, error) {
+	var existingResponse string
+	err := r.DB.QueryRow(`
+		SELECT COALESCE(response, '')
+		FROM event_responses
+		WHERE event_id = ? AND user_id = ?
+	`, eventID, userID).Scan(&existingResponse)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return GroupEvent{}, false, fmt.Errorf("get event response: %w", err)
+	}
+
+	cleared := existingResponse == response
+	if cleared {
+		if _, err := r.DB.Exec(`
+			DELETE FROM event_responses
+			WHERE event_id = ? AND user_id = ?
+		`, eventID, userID); err != nil {
+			return GroupEvent{}, false, fmt.Errorf("clear event response: %w", err)
+		}
+		event, err := r.GetEvent(eventID, userID)
+		return event, true, err
+	}
+
+	_, err = r.DB.Exec(`
 		INSERT INTO event_responses (event_id, user_id, response, responded_at)
 		VALUES (?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(event_id, user_id)
@@ -455,9 +499,10 @@ func (r *Repository) SetEventResponse(eventID, userID int64, response string) er
 			responded_at = CURRENT_TIMESTAMP
 	`, eventID, userID, response)
 	if err != nil {
-		return fmt.Errorf("set event response: %w", err)
+		return GroupEvent{}, false, fmt.Errorf("set event response: %w", err)
 	}
-	return nil
+	event, err := r.GetEvent(eventID, userID)
+	return event, false, err
 }
 
 func (r *Repository) IsMember(groupID, userID int64) (bool, error) {
@@ -679,16 +724,26 @@ func scanEvent(s groupScanner) (GroupEvent, error) {
 		&event.EventTime,
 		&event.CreatedAt,
 		&event.UpdatedAt,
+		&event.VotingExpiresAt,
 		&nickname,
 		&firstName,
 		&lastName,
 		&email,
 		&event.MyResponse,
+		&event.GoingCount,
+		&event.NotGoingCount,
 	); err != nil {
 		return GroupEvent{}, err
 	}
 	if parsed, err := time.Parse(sqliteTimeLayout, event.EventTime); err == nil {
 		event.EventTime = parsed.Format(time.RFC3339)
+	}
+	event.VotingIsOpen = true
+	if event.VotingExpiresAt != "" {
+		if parsed, err := time.Parse(sqliteTimeLayout, event.VotingExpiresAt); err == nil {
+			event.VotingExpiresAt = parsed.Format(time.RFC3339)
+			event.VotingIsOpen = time.Now().UTC().Before(parsed)
+		}
 	}
 	event.CreatorName = displayName(nickname, firstName, lastName, email)
 	return event, nil

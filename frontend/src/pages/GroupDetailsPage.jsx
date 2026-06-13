@@ -50,11 +50,15 @@ export function GroupDetailsPage({
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [renderDetailsPanel, setRenderDetailsPanel] = useState(false);
   const [renderChatPanel, setRenderChatPanel] = useState(false);
+  const [selectedEventID, setSelectedEventID] = useState("");
   const relevantJoinRequests = selectedGroup
     ? groupJoinRequests.filter((request) => Number(request.group_id) === Number(selectedGroup.id))
     : [];
   const creator = selectedGroupMembers.find((member) => member.role === "creator" || Number(member.user_id) === Number(selectedGroup.creator_id));
   const isMember = Boolean(selectedGroup.is_member);
+  const selectedEvent = selectedEventID
+    ? selectedGroupEvents.find((event) => Number(event.id) === Number(selectedEventID))
+    : null;
 
   useEffect(() => {
     if (variant !== "modal") {
@@ -132,31 +136,47 @@ export function GroupDetailsPage({
               <p>{selectedGroup.description || "No description yet."}</p>
             </div>
             <div className="group-space-actions" aria-label="Group actions">
-              <button className="ghost-button" type="button" onClick={onClose}>
+              <button className="group-action-button" type="button" onClick={onClose}>
+                <span aria-hidden="true">←</span>
                 Back to Groups
               </button>
-              <button className="ghost-button" type="button" onClick={() => setIsDetailsOpen((isOpen) => !isOpen)}>
+              <button
+                className={isDetailsOpen ? "group-action-button details-active" : "group-action-button"}
+                type="button"
+                onClick={() => setIsDetailsOpen((isOpen) => !isOpen)}
+                aria-pressed={isDetailsOpen}
+              >
+                <span aria-hidden="true">i</span>
                 Group Details
               </button>
-              <button className="ghost-button" type="button" onClick={() => setIsChatOpen((isOpen) => !isOpen)}>
+              <button
+                className={isChatOpen ? "group-action-button chat-active" : "group-action-button"}
+                type="button"
+                onClick={() => setIsChatOpen((isOpen) => !isOpen)}
+                aria-pressed={isChatOpen}
+              >
+                <span aria-hidden="true">✉</span>
                 Open Chat
               </button>
             </div>
           </header>
-          <GroupPostsSection
-            currentUser={currentUser}
-            posts={selectedGroupPosts}
-            commentsByPost={groupPostCommentsByPost}
-            openComments={groupPostOpenComments}
-            commentDrafts={groupPostCommentDrafts}
-            commentLoading={groupPostCommentLoading}
-            loading={loading}
-            showForm={false}
-            onToggleGroupPostComments={onToggleGroupPostComments}
-            onDeleteGroupPost={onDeleteGroupPost}
-            onCreateGroupPostComment={onCreateGroupPostComment}
-            onGroupPostCommentDraftChange={onGroupPostCommentDraftChange}
-          />
+          <div className="group-space-content">
+            <GroupPostsSection
+              currentUser={currentUser}
+              posts={selectedGroupPosts}
+              commentsByPost={groupPostCommentsByPost}
+              openComments={groupPostOpenComments}
+              commentDrafts={groupPostCommentDrafts}
+              commentLoading={groupPostCommentLoading}
+              loading={loading}
+              showForm={false}
+              onToggleGroupPostComments={onToggleGroupPostComments}
+              onDeleteGroupPost={onDeleteGroupPost}
+              onCreateGroupPostComment={onCreateGroupPostComment}
+              onGroupPostCommentDraftChange={onGroupPostCommentDraftChange}
+            />
+            <GroupEventsPanel events={selectedGroupEvents} onSelectEvent={(event) => setSelectedEventID(event.id)} />
+          </div>
         </main>
 
         {renderChatPanel ? (
@@ -176,6 +196,15 @@ export function GroupDetailsPage({
               />
             </aside>
           </div>
+        ) : null}
+
+        {selectedEvent ? (
+          <EventDetailsModal
+            event={selectedEvent}
+            loading={loading}
+            onClose={() => setSelectedEventID("")}
+            onRespondEvent={onRespondEvent}
+          />
         ) : null}
       </section>
     );
@@ -474,6 +503,242 @@ function GroupChatSection({ currentUser, messages, groupChatForm, loading, onGro
   );
 }
 
+function GroupEventsPanel({ events, onSelectEvent }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [activeTab, setActiveTab] = useState("open");
+  const [eventListModal, setEventListModal] = useState("");
+  const upcomingEvents = events.filter((event) => !isEventFinished(event, now));
+  const openEvents = upcomingEvents
+    .filter((event) => isEventVotingOpen(event, now))
+    .sort((left, right) => getEventVotingExpiresTime(left) - getEventVotingExpiresTime(right));
+  const closedEvents = upcomingEvents
+    .filter((event) => !isEventVotingOpen(event, now))
+    .sort((left, right) => getEventVotingExpiresTime(right) - getEventVotingExpiresTime(left));
+  const activeEvents = activeTab === "open" ? openEvents : closedEvents;
+  const visibleEvents = activeEvents.slice(0, 3);
+
+  useEffect(() => {
+    const intervalID = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(intervalID);
+  }, []);
+
+  return (
+    <aside className="group-events-panel">
+      <header className="group-events-panel-head">
+        <h3>Events</h3>
+      </header>
+      <div className="group-events-tabs" role="tablist" aria-label="Event voting status">
+        <button className={activeTab === "open" ? "active" : ""} type="button" onClick={() => setActiveTab("open")}>
+          Open to vote <span>{openEvents.length}</span>
+        </button>
+        <button className={activeTab === "closed" ? "active" : ""} type="button" onClick={() => setActiveTab("closed")}>
+          Voting closed <span>{closedEvents.length}</span>
+        </button>
+      </div>
+      <div className="group-events-list">
+        {upcomingEvents.length === 0 ? (
+          <p className="muted">No upcoming events.</p>
+        ) : visibleEvents.length > 0 ? (
+          visibleEvents.map((event) => (
+            <FeaturedEventCard event={event} now={now} onSelectEvent={onSelectEvent} key={event.id} />
+          ))
+        ) : (
+          <p className="muted">{activeTab === "open" ? "No events are open to vote." : "No events have closed voting."}</p>
+        )}
+      </div>
+      {activeEvents.length > 0 ? (
+        <button className="ghost-button group-events-view-all" type="button" onClick={() => setEventListModal(activeTab)}>
+          {activeTab === "open" ? "View all open events" : "View all closed events"}
+        </button>
+      ) : null}
+      {eventListModal ? (
+        <EventListModal
+          title={eventListModal === "open" ? "Open events" : "Closed voting events"}
+          events={eventListModal === "open" ? openEvents : closedEvents}
+          now={now}
+          onClose={() => setEventListModal("")}
+          onSelectEvent={(event) => {
+            setEventListModal("");
+            onSelectEvent(event);
+          }}
+        />
+      ) : null}
+    </aside>
+  );
+}
+
+function FeaturedEventCard({ event, now, onSelectEvent }) {
+  return (
+    <button className="group-event-card featured" type="button" onClick={() => onSelectEvent(event)}>
+      <span className={isEventVotingOpen(event, now) ? "group-event-status open" : "group-event-status closed"}>
+        {getEventVotingStatus(event, now)}
+      </span>
+      <strong>{event.title}</strong>
+      <span>{formatDate(event.event_time)}</span>
+      {event.description ? <p>{event.description}</p> : null}
+      <EventVoteSummary event={event} />
+      {event.my_response ? <small>Your response: {formatEventResponse(event.my_response)}</small> : null}
+    </button>
+  );
+}
+
+function EventListModal({ title, events, now, onClose, onSelectEvent }) {
+  return (
+    <div className="event-detail-backdrop" onMouseDown={onClose} role="presentation">
+      <section className="event-list-modal" role="dialog" aria-modal="true" aria-labelledby="event-list-modal-title" onMouseDown={(event) => event.stopPropagation()}>
+        <button className="group-modal-close" type="button" onClick={onClose} aria-label="Close events list">
+          X
+        </button>
+        <header className="event-detail-head">
+          <p className="eyebrow">Events</p>
+          <h3 id="event-list-modal-title">{title}</h3>
+        </header>
+        <div className="event-list-modal-grid">
+          {events.map((event) => (
+            <FeaturedEventCard event={event} now={now} onSelectEvent={onSelectEvent} key={event.id} />
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function EventVoteSummary({ event }) {
+  return (
+    <span className="group-event-votes">
+      <span>Going {Number(event.going_count || 0)}</span>
+      <span>Not going {Number(event.not_going_count || 0)}</span>
+    </span>
+  );
+}
+
+function EventDetailsModal({ event, loading, onClose, onRespondEvent }) {
+  const goingCount = Number(event.going_count || 0);
+  const notGoingCount = Number(event.not_going_count || 0);
+  const [now, setNow] = useState(() => Date.now());
+  const votingExpiresAt = event.voting_expires_at ? new Date(event.voting_expires_at).getTime() : null;
+  const hasExpiration = Boolean(votingExpiresAt && !Number.isNaN(votingExpiresAt));
+  const votingIsOpen = hasExpiration ? now < votingExpiresAt : event.voting_is_open !== false;
+  const votingLabel = votingIsOpen && hasExpiration
+    ? "Voting closes in: " + formatRemainingTime(votingExpiresAt - now)
+    : votingIsOpen
+      ? "Voting is open"
+      : "Voting closed";
+
+  useEffect(() => {
+    if (!hasExpiration || !votingIsOpen) {
+      return undefined;
+    }
+    const intervalID = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(intervalID);
+  }, [hasExpiration, votingIsOpen]);
+
+  async function handleResponse(response) {
+    await onRespondEvent(event.id, response);
+  }
+
+  return (
+    <div className="event-detail-backdrop" onMouseDown={onClose} role="presentation">
+      <section className="event-detail-modal" role="dialog" aria-modal="true" aria-labelledby="event-detail-title" onMouseDown={(mouseEvent) => mouseEvent.stopPropagation()}>
+        <button className="group-modal-close" type="button" onClick={onClose} aria-label="Close event details">
+          X
+        </button>
+        <div className="event-detail-head">
+          <p className="eyebrow">Event</p>
+          <h3 id="event-detail-title">{event.title}</h3>
+          <span>{formatDate(event.event_time)}</span>
+        </div>
+        <p>{event.description || "No description."}</p>
+        <div className={votingIsOpen ? "event-voting-state open" : "event-voting-state closed"}>
+          {votingLabel}
+        </div>
+        <div className="event-rsvp-options" aria-label="Event RSVP options">
+          <button
+            className={event.my_response === "going" ? "event-rsvp-option selected" : "event-rsvp-option"}
+            type="button"
+            onClick={() => handleResponse("going")}
+            disabled={loading || !votingIsOpen}
+          >
+            <span>Going</span>
+            <strong>{goingCount}</strong>
+          </button>
+          <button
+            className={event.my_response === "not_going" ? "event-rsvp-option selected" : "event-rsvp-option"}
+            type="button"
+            onClick={() => handleResponse("not_going")}
+            disabled={loading || !votingIsOpen}
+          >
+            <span>Not going</span>
+            <strong>{notGoingCount}</strong>
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function isEventVotingOpen(event, now = Date.now()) {
+  const votingExpiresAt = getEventVotingExpiresTime(event);
+  if (votingExpiresAt && !Number.isNaN(votingExpiresAt)) {
+    return now < votingExpiresAt;
+  }
+  return event.voting_is_open !== false;
+}
+
+function isEventFinished(event, now = Date.now()) {
+  const eventTime = event.event_time ? new Date(event.event_time).getTime() : null;
+  return Boolean(eventTime && !Number.isNaN(eventTime) && eventTime < now);
+}
+
+function getEventVotingExpiresTime(event) {
+  const votingExpiresAt = event.voting_expires_at ? new Date(event.voting_expires_at).getTime() : null;
+  return votingExpiresAt && !Number.isNaN(votingExpiresAt) ? votingExpiresAt : Number.MAX_SAFE_INTEGER;
+}
+
+function getEventVotingStatus(event, now = Date.now()) {
+  if (!isEventVotingOpen(event, now)) {
+    const votingExpiresAt = getEventVotingExpiresTime(event);
+    return votingExpiresAt === Number.MAX_SAFE_INTEGER
+      ? "Voting closed"
+      : "Voting closed " + formatElapsedTime(now - votingExpiresAt) + " ago";
+  }
+  const votingExpiresAt = getEventVotingExpiresTime(event);
+  if (votingExpiresAt !== Number.MAX_SAFE_INTEGER) {
+    return "Closes in " + formatRemainingTime(votingExpiresAt - now);
+  }
+  return "Voting open";
+}
+
+function formatElapsedTime(milliseconds) {
+  const totalSeconds = Math.max(0, Math.floor(milliseconds / 1000));
+  if (totalSeconds < 60) {
+    return totalSeconds + "s";
+  }
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  if (hours > 0) {
+    return `${hours}h ${minutes}m`;
+  }
+  return `${minutes}m`;
+}
+
+function formatRemainingTime(milliseconds) {
+  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
+  if (totalSeconds < 60) {
+    return totalSeconds + "s";
+  }
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  if (hours > 0) {
+    return `${hours}h ${minutes}m`;
+  }
+  return `${minutes}m`;
+}
+
+function formatEventResponse(response) {
+  return response === "not_going" ? "Not going" : "Going";
+}
+
 function GroupEventsSection({ events, groupEventForm, loading, onGroupEventChange, onCreateEvent, onRespondEvent }) {
   return (
     <section className="group-modal-panel">
@@ -482,6 +747,14 @@ function GroupEventsSection({ events, groupEventForm, loading, onGroupEventChang
         <input name="title" value={groupEventForm.title} onChange={onGroupEventChange} placeholder="Event title" />
         <textarea name="description" value={groupEventForm.description} onChange={onGroupEventChange} rows="2" placeholder="Event description" />
         <input name="event_time" type="datetime-local" value={groupEventForm.event_time} onChange={onGroupEventChange} />
+        <select name="voting_duration_seconds" value={groupEventForm.voting_duration_seconds} onChange={onGroupEventChange} required>
+          <option value="5">Voting closes after 5 seconds</option>
+          <option value="1800">Voting closes after 30 minutes</option>
+          <option value="3600">Voting closes after 1 hour</option>
+          <option value="21600">Voting closes after 6 hours</option>
+          <option value="43200">Voting closes after 12 hours</option>
+          <option value="86400">Voting closes after 24 hours</option>
+        </select>
         <button className="primary-button" type="submit" disabled={loading}>Create event</button>
       </form>
       <div className="event-list">

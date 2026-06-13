@@ -1181,14 +1181,17 @@ export function AppRoutes() {
       setStatus("Open a group first.");
       return false;
     }
-    if (!groupEventForm.title.trim() || !groupEventForm.event_time.trim()) {
-      setStatus("Event title and time are required.");
+    if (!groupEventForm.title.trim() || !groupEventForm.event_time.trim() || !groupEventForm.voting_duration_seconds) {
+      setStatus("Event title, time, and voting duration are required.");
       return false;
     }
 
     setLoading(true);
     try {
-      const data = await groupService.createGroupEvent(targetGroupID, groupEventForm);
+      const data = await groupService.createGroupEvent(targetGroupID, {
+        ...groupEventForm,
+        voting_duration_seconds: Number(groupEventForm.voting_duration_seconds),
+      });
       setGroupEventForm(initialGroupEventForm);
       if (Number(selectedGroup?.id) === Number(targetGroupID)) {
         await openGroup(targetGroupID);
@@ -1311,7 +1314,10 @@ export function AppRoutes() {
     try {
       const data = await groupService.respondEvent(eventID, { response });
       if (selectedGroup?.id) {
-        await openGroup(selectedGroup.id);
+        const eventsData = await groupService.getGroupEvents(selectedGroup.id);
+        setSelectedGroupEvents(eventsData.events || []);
+      } else if (data.event) {
+        setSelectedGroupEvents((prev) => prev.map((event) => (Number(event.id) === Number(eventID) ? data.event : event)));
       }
       setStatus(data.message || "Event response saved.");
     } catch (error) {
@@ -1664,9 +1670,19 @@ export function AppRoutes() {
       <NotificationsPage
         notifications={notifications}
         unreadNotifications={unreadNotifications}
+        pendingRequests={pendingRequests}
+        groupInvitations={groupInvitations}
+        groupJoinRequests={groupJoinRequests}
         loading={loading}
         onMarkRead={handleMarkNotificationRead}
         onMarkAllRead={handleMarkAllNotificationsRead}
+        onRequestDecision={handleRequestDecision}
+        onInvitationDecision={handleGroupInvitationDecision}
+        onJoinRequestDecision={handleGroupJoinRequestDecision}
+        onOpenGroup={openGroupFromCard}
+        onOpenProfile={(userID) => navigate(`/people/${userID}`)}
+        onOpenPost={(postID) => navigate(`/post/${postID}`)}
+        onOpenChat={openChatWithUser}
       />
     );
   } else if (path === "/") {

@@ -50,16 +50,20 @@ type GroupJoinRequest struct {
 }
 
 type GroupEvent struct {
-	ID          int64  `json:"id"`
-	GroupID     int64  `json:"group_id"`
-	CreatorID   int64  `json:"creator_id"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	EventTime   string `json:"event_time"`
-	CreatedAt   string `json:"created_at"`
-	UpdatedAt   string `json:"updated_at"`
-	CreatorName string `json:"creator_name"`
-	MyResponse  string `json:"my_response,omitempty"`
+	ID              int64  `json:"id"`
+	GroupID         int64  `json:"group_id"`
+	CreatorID       int64  `json:"creator_id"`
+	Title           string `json:"title"`
+	Description     string `json:"description"`
+	EventTime       string `json:"event_time"`
+	CreatedAt       string `json:"created_at"`
+	UpdatedAt       string `json:"updated_at"`
+	CreatorName     string `json:"creator_name"`
+	MyResponse      string `json:"my_response,omitempty"`
+	GoingCount      int    `json:"going_count"`
+	NotGoingCount   int    `json:"not_going_count"`
+	VotingExpiresAt string `json:"voting_expires_at,omitempty"`
+	VotingIsOpen    bool   `json:"voting_is_open"`
 }
 
 type EventResponse struct {
@@ -79,9 +83,10 @@ type InviteRequest struct {
 }
 
 type CreateEventRequest struct {
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	EventTime   string `json:"event_time"`
+	Title                 string `json:"title"`
+	Description           string `json:"description"`
+	EventTime             string `json:"event_time"`
+	VotingDurationSeconds int    `json:"voting_duration_seconds"`
 }
 
 type EventResponseRequest struct {

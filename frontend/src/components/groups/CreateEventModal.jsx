@@ -90,6 +90,17 @@ export function CreateEventModal({
                 Date/time
                 <input name="event_time" type="datetime-local" value={form.event_time} onChange={onChange} />
               </label>
+              <label>
+                Voting closes after
+                <select name="voting_duration_seconds" value={form.voting_duration_seconds} onChange={onChange} required>
+                  <option value="5">5 seconds</option>
+                  <option value="1800">30 minutes</option>
+                  <option value="3600">1 hour</option>
+                  <option value="21600">6 hours</option>
+                  <option value="43200">12 hours</option>
+                  <option value="86400">24 hours</option>
+                </select>
+              </label>
 
               <div className="event-modal-actions">
                 <button className="ghost-button" type="button" onClick={() => setSelectedGroupID("")} disabled={loading}>

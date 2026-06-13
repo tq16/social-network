@@ -198,13 +198,15 @@
 }
 
 .event-modal-form input,
-.event-modal-form textarea {
+.event-modal-form textarea,
+.event-modal-form select {
   border-color: rgba(96, 122, 168, 0.25);
   background: rgba(10, 15, 26, 0.7);
 }
 
 .event-modal-form input:focus,
-.event-modal-form textarea:focus {
+.event-modal-form textarea:focus,
+.event-modal-form select:focus {
   border-color: rgba(124, 58, 237, 0.6);
   box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.14);
   background: rgba(13, 19, 33, 0.9);
