@@ -1,6 +1,6 @@
 // Selected group modal. Members see posts, events, chat and member tools;
 // non-members see only group metadata plus the existing join-request action.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Avatar } from "../components/common/Avatar";
 import {
@@ -114,12 +114,9 @@ export function GroupDetailsPage({
                   </form>
                 </section>
                 <GroupMembersSection members={selectedGroupMembers} />
-                <section className="group-modal-panel">
-                  <h3>Actions</h3>
-                  <button className="ghost-button danger" type="button" disabled title="No existing backend endpoint is available for leaving groups.">
-                    Exit Group
-                  </button>
-                </section>
+                <button className="group-exit-button" type="button" disabled title="No existing backend endpoint is available for leaving groups.">
+                  Exit Group
+                </button>
               </div>
             </aside>
           </div>
@@ -360,77 +357,193 @@ function GroupPostsSection({
   onGroupPostCommentDraftChange,
   showForm = true,
 }) {
+  const [selectedPostID, setSelectedPostID] = useState("");
+  const [isClosingPost, setIsClosingPost] = useState(false);
+  const feedListRef = useRef(null);
+  const listScrollTopRef = useRef(0);
+  const closeTimeoutRef = useRef(null);
+  const selectedPost = selectedPostID
+    ? posts.find((post) => Number(post.id) === Number(selectedPostID))
+    : null;
+
+  useEffect(() => () => window.clearTimeout(closeTimeoutRef.current), []);
+
+  useEffect(() => {
+    if (selectedPostID && !selectedPost && !isClosingPost) {
+      setSelectedPostID("");
+    }
+  }, [isClosingPost, selectedPost, selectedPostID]);
+
+  function openPost(post) {
+    listScrollTopRef.current = feedListRef.current?.scrollTop || 0;
+    setIsClosingPost(false);
+    setSelectedPostID(post.id);
+    if (!openComments[post.id]) {
+      onToggleGroupPostComments(post.id);
+    }
+  }
+
+  function closePost() {
+    setIsClosingPost(true);
+    window.clearTimeout(closeTimeoutRef.current);
+    closeTimeoutRef.current = window.setTimeout(() => {
+      setSelectedPostID("");
+      setIsClosingPost(false);
+      window.requestAnimationFrame(() => {
+        if (feedListRef.current) {
+          feedListRef.current.scrollTop = listScrollTopRef.current;
+        }
+      });
+    }, 430);
+  }
+
+  async function deleteSelectedPost() {
+    if (!selectedPost) {
+      return;
+    }
+    const didDelete = await onDeleteGroupPost(selectedPost.id);
+    if (didDelete !== false) {
+      setSelectedPostID("");
+      setIsClosingPost(false);
+    }
+  }
+
   return (
     <section className="group-modal-panel group-posts-section">
-      <div className="feed-header">
-        <h3>Group Posts</h3>
-      </div>
-      {showForm ? (
-        <form className="tool-form" onSubmit={onCreateGroupPost}>
-          <textarea name="content" value={groupPostForm.content} onChange={onGroupPostChange} rows="3" placeholder="Share something with the group" />
-          <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onGroupPostChange} />
-          <button className="primary-button" type="submit" disabled={loading}>Create group post</button>
-        </form>
-      ) : null}
-      <div className="feed-list">
-        {posts.length === 0 ? (
-          <p className="muted">No posts yet.</p>
-        ) : (
-          posts.map((post) => (
-            <article className="post-card" key={post.id}>
-              <header className="post-header">
-                <Avatar user={postAvatarUser(post, currentUser)} className="small" />
-                <div>
-                  <strong>{postAuthorLabel(post, currentUser)}</strong>
-                  <p>{formatDate(post.created_at)}</p>
-                </div>
-              </header>
-              <p className="post-content">{post.content}</p>
-              {post.image_url ? <img className="post-image" src={post.image_url} alt="" /> : null}
-              <footer className="post-footer post-actions">
-                <div className="button-row">
-                  <span>Group post</span>
-                  <button className="ghost-button" type="button" onClick={() => onToggleGroupPostComments(post.id)} disabled={Boolean(commentLoading[post.id])}>
-                    {openComments[post.id] ? "Hide comments" : "Comments"}
-                  </button>
-                  {commentLoading[post.id] ? <span className="muted">Loading...</span> : null}
-                </div>
-                {Number(post.user_id) === Number(currentUser.id) ? (
-                  <button className="text-button danger" type="button" onClick={() => onDeleteGroupPost(post.id)} disabled={loading}>Delete</button>
-                ) : null}
-              </footer>
-              {openComments[post.id] ? (
-                <section className="post-comments">
-                  <div className="comment-list">
-                    {(commentsByPost[post.id] || []).length === 0 ? (
-                      <p className="muted">No comments yet.</p>
-                    ) : (
-                      (commentsByPost[post.id] || []).map((comment) => (
-                        <div className="comment-card" key={comment.id}>
-                          <Avatar user={commentAvatarUser(comment, currentUser)} className="tiny" />
-                          <strong>{commentAuthorLabel(comment, currentUser)}</strong>
-                          <p>{comment.content || "Image comment"}</p>
-                          {comment.image_url ? <img className="post-image" src={comment.image_url} alt="" /> : null}
-                          <span>{formatDate(comment.created_at)}</span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  <form className="comment-form-inline" onSubmit={(event) => onCreateGroupPostComment(post.id, event)}>
-                    <textarea name="content" value={(commentDrafts[post.id] || { content: "", image_file: null }).content} onChange={(event) => onGroupPostCommentDraftChange(post.id, event)} rows="3" placeholder="Write a comment" />
-                    <div className="comment-form-actions">
-                      <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={(event) => onGroupPostCommentDraftChange(post.id, event)} />
-                      <button className="primary-button" type="submit" disabled={loading}>Add comment</button>
+      {selectedPost ? (
+        <GroupPostDetailView
+          currentUser={currentUser}
+          post={selectedPost}
+          comments={commentsByPost[selectedPost.id] || []}
+          commentDraft={commentDrafts[selectedPost.id] || { content: "", image_file: null }}
+          commentLoading={Boolean(commentLoading[selectedPost.id])}
+          loading={loading}
+          isClosing={isClosingPost}
+          onBack={closePost}
+          onDelete={deleteSelectedPost}
+          onCreateComment={onCreateGroupPostComment}
+          onCommentDraftChange={onGroupPostCommentDraftChange}
+        />
+      ) : (
+        <>
+          <div className="feed-header">
+            <h3>Group Posts</h3>
+          </div>
+          {showForm ? (
+            <form className="tool-form" onSubmit={onCreateGroupPost}>
+              <textarea name="content" value={groupPostForm.content} onChange={onGroupPostChange} rows="3" placeholder="Share something with the group" />
+              <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onGroupPostChange} />
+              <button className="primary-button" type="submit" disabled={loading}>Create group post</button>
+            </form>
+          ) : null}
+          <div className="feed-list group-post-list" ref={feedListRef}>
+            {posts.length === 0 ? (
+              <p className="muted">No posts yet.</p>
+            ) : (
+              posts.map((post) => (
+                <article
+                  className="post-card group-post-preview"
+                  key={post.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openPost(post)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      openPost(post);
+                    }
+                  }}
+                >
+                  <header className="post-header">
+                    <Avatar user={postAvatarUser(post, currentUser)} className="small" />
+                    <div>
+                      <strong>{postAuthorLabel(post, currentUser)}</strong>
+                      <p>{formatDate(post.created_at)}</p>
                     </div>
-                    {(commentDrafts[post.id] || { image_file: null }).image_file ? <p className="inline-note">Attached: {(commentDrafts[post.id] || { image_file: null }).image_file.name}</p> : null}
-                  </form>
-                </section>
-              ) : null}
-            </article>
-          ))
-        )}
-      </div>
+                  </header>
+                  <p className="post-content">{post.content}</p>
+                  {post.image_url ? <img className="post-image" src={post.image_url} alt="" /> : null}
+                </article>
+              ))
+            )}
+          </div>
+        </>
+      )}
     </section>
+  );
+}
+
+function GroupPostDetailView({
+  currentUser,
+  post,
+  comments,
+  commentDraft,
+  commentLoading,
+  loading,
+  isClosing,
+  onBack,
+  onDelete,
+  onCreateComment,
+  onCommentDraftChange,
+}) {
+  return (
+    <div className={isClosing ? "group-post-detail is-closing" : "group-post-detail"}>
+      <header className="group-post-detail-toolbar">
+        <div>
+          <button className="group-post-back" type="button" onClick={onBack} aria-label="Back to group posts">
+            ←
+          </button>
+          <h3>Group Post</h3>
+        </div>
+        {Number(post.user_id) === Number(currentUser.id) ? (
+          <button className="group-post-delete" type="button" onClick={onDelete} disabled={loading}>
+            Delete
+          </button>
+        ) : null}
+      </header>
+      <div className="group-post-detail-scroll">
+        <article className="group-post-detail-card">
+          <header className="post-header">
+            <Avatar user={postAvatarUser(post, currentUser)} className="small" />
+            <div>
+              <strong>{postAuthorLabel(post, currentUser)}</strong>
+              <p>{formatDate(post.created_at)}</p>
+            </div>
+          </header>
+          <p className="post-content">{post.content}</p>
+          {post.image_url ? <img className="post-image" src={post.image_url} alt="" /> : null}
+        </article>
+        <section className="group-post-detail-comments">
+          <div className="feed-header">
+            <h3>Comments</h3>
+            {commentLoading ? <p className="muted">Loading comments...</p> : null}
+          </div>
+          <div className="comment-list">
+            {comments.length === 0 ? (
+              <p className="muted">No comments yet.</p>
+            ) : (
+              comments.map((comment) => (
+                <div className="comment-card" key={comment.id}>
+                  <Avatar user={commentAvatarUser(comment, currentUser)} className="tiny" />
+                  <strong>{commentAuthorLabel(comment, currentUser)}</strong>
+                  <p>{comment.content || "Image comment"}</p>
+                  {comment.image_url ? <img className="post-image" src={comment.image_url} alt="" /> : null}
+                  <span>{formatDate(comment.created_at)}</span>
+                </div>
+              ))
+            )}
+          </div>
+          <form className="comment-form-inline" onSubmit={(event) => onCreateComment(post.id, event)}>
+            <textarea name="content" value={commentDraft.content} onChange={(event) => onCommentDraftChange(post.id, event)} rows="3" placeholder="Write a comment" />
+            <div className="comment-form-actions">
+              <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={(event) => onCommentDraftChange(post.id, event)} />
+              <button className="primary-button" type="submit" disabled={loading}>Send comment</button>
+            </div>
+            {commentDraft.image_file ? <p className="inline-note">Attached: {commentDraft.image_file.name}</p> : null}
+          </form>
+        </section>
+      </div>
+    </div>
   );
 }
 

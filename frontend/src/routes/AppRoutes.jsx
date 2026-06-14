@@ -1261,8 +1261,10 @@ export function AppRoutes() {
       await groupService.deleteGroupPost(postID);
       setSelectedGroupPosts((prev) => prev.filter((post) => Number(post.id) !== Number(postID)));
       setStatus("Group post deleted.");
+      return true;
     } catch (error) {
       setStatus(error.message);
+      return false;
     } finally {
       setLoading(false);
     }
