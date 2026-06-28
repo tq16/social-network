@@ -15,7 +15,6 @@ const TABS = [
 
 export function NotificationsPage({
   notifications,
-  unreadNotifications,
   pendingRequests = [],
   groupInvitations = [],
   groupJoinRequests = [],

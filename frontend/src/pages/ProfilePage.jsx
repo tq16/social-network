@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { Avatar } from "../components/common/Avatar";
 import { MiniUserList } from "../components/common/MiniUserList";
+import { UploadField } from "../components/common/UploadField";
 import { FeedList } from "../components/posts/PostCard";
 import { displayName } from "../utils/helpers.jsx";
 
@@ -115,19 +116,15 @@ export function ProfilePage({
                     onChange={onEditProfileField}
                   />
                 </label>
-                <label>
-                  Profile photo
-                  <input
-                    name="avatar_file"
-                    type="file"
-                    accept="image/jpeg,image/png,image/gif"
-                    onChange={onEditProfileField}
-                  />
-                </label>
+                <UploadField
+                  name="avatar_file"
+                  accept="image/jpeg,image/png,image/gif"
+                  file={editProfileForm.avatar_file}
+                  onChange={onEditProfileField}
+                  title="Upload Profile Image"
+                  disabled={loading}
+                />
               </div>
-              {editProfileForm.avatar_file ? (
-                <p className="inline-note">Selected: {editProfileForm.avatar_file.name}</p>
-              ) : null}
               <label>
                 About Me
                 <textarea

@@ -1,5 +1,6 @@
 // Comment list + inline comment form for a post (formerly PostComments).
 import { Avatar } from "../common/Avatar";
+import { UploadField } from "../common/UploadField";
 import { commentAuthorLabel, commentAvatarUser, formatDate } from "../../utils/helpers.jsx";
 
 export function CommentSection({ postID, comments, currentUser, draft, loading, onDraftChange, onSubmit }) {
@@ -48,15 +49,17 @@ export function CommentForm({ postID, draft, loading, onDraftChange, onSubmit })
         placeholder="Write a comment"
       />
       <div className="comment-form-actions">
-        <input
+        <UploadField
           name="image_file"
-          type="file"
           accept="image/jpeg,image/png,image/gif"
+          file={draft.image_file}
           onChange={(event) => onDraftChange(postID, event)}
+          title="Attach Comment Image"
+          buttonLabel="Choose Image"
+          disabled={loading}
         />
         <button className="primary-button" type="submit" disabled={loading}>Add comment</button>
       </div>
-      {draft.image_file ? <p className="inline-note">Attached: {draft.image_file.name}</p> : null}
     </form>
   );
 }

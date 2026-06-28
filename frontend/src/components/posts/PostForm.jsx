@@ -1,5 +1,6 @@
 // Post composer (formerly PostComposer).
 import { Avatar } from "../common/Avatar";
+import { UploadField } from "../common/UploadField";
 
 export function PostForm({ user, form, loading, onChange, onSubmit, variant = "default" }) {
   if (variant === "modal") {
@@ -25,7 +26,14 @@ export function PostForm({ user, form, loading, onChange, onSubmit, variant = "d
           rows="5"
           placeholder="What's on your mind?"
         />
-        <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onChange} />
+        <UploadField
+          name="image_file"
+          accept="image/jpeg,image/png,image/gif"
+          file={form.image_file}
+          onChange={onChange}
+          title="Upload Post Image"
+          disabled={loading}
+        />
         <p className="inline-note">Images support JPEG, PNG, and GIF.</p>
       </form>
     );
@@ -44,7 +52,14 @@ export function PostForm({ user, form, loading, onChange, onSubmit, variant = "d
         />
       </div>
       <div className="composer-tools composer-stack">
-        <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onChange} />
+        <UploadField
+          name="image_file"
+          accept="image/jpeg,image/png,image/gif"
+          file={form.image_file}
+          onChange={onChange}
+          title="Upload Post Image"
+          disabled={loading}
+        />
         <select name="privacy" value={form.privacy} onChange={onChange}>
           <option value="public">Public</option>
           <option value="followers">Followers only</option>

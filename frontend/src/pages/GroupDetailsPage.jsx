@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Avatar } from "../components/common/Avatar";
+import { UploadField } from "../components/common/UploadField";
 import {
   commentAuthorLabel,
   commentAvatarUser,
@@ -76,22 +77,18 @@ export function GroupDetailsPage({
   }, [onClose, variant]);
 
   useEffect(() => {
-    if (isDetailsOpen) {
-      setRenderDetailsPanel(true);
-      return undefined;
-    }
-
-    const timeoutId = window.setTimeout(() => setRenderDetailsPanel(false), 410);
+    const timeoutId = window.setTimeout(
+      () => setRenderDetailsPanel(isDetailsOpen),
+      isDetailsOpen ? 0 : 410,
+    );
     return () => window.clearTimeout(timeoutId);
   }, [isDetailsOpen]);
 
   useEffect(() => {
-    if (isChatOpen) {
-      setRenderChatPanel(true);
-      return undefined;
-    }
-
-    const timeoutId = window.setTimeout(() => setRenderChatPanel(false), 410);
+    const timeoutId = window.setTimeout(
+      () => setRenderChatPanel(isChatOpen),
+      isChatOpen ? 0 : 410,
+    );
     return () => window.clearTimeout(timeoutId);
   }, [isChatOpen]);
 
@@ -369,9 +366,12 @@ function GroupPostsSection({
   useEffect(() => () => window.clearTimeout(closeTimeoutRef.current), []);
 
   useEffect(() => {
-    if (selectedPostID && !selectedPost && !isClosingPost) {
-      setSelectedPostID("");
+    if (!selectedPostID || selectedPost || isClosingPost) {
+      return undefined;
     }
+
+    const timeoutId = window.setTimeout(() => setSelectedPostID(""), 0);
+    return () => window.clearTimeout(timeoutId);
   }, [isClosingPost, selectedPost, selectedPostID]);
 
   function openPost(post) {
@@ -432,7 +432,14 @@ function GroupPostsSection({
           {showForm ? (
             <form className="tool-form" onSubmit={onCreateGroupPost}>
               <textarea name="content" value={groupPostForm.content} onChange={onGroupPostChange} rows="3" placeholder="Share something with the group" />
-              <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onGroupPostChange} />
+              <UploadField
+                name="image_file"
+                accept="image/jpeg,image/png,image/gif"
+                file={groupPostForm.image_file}
+                onChange={onGroupPostChange}
+                title="Upload Group Post Image"
+                disabled={loading}
+              />
               <button className="primary-button" type="submit" disabled={loading}>Create group post</button>
             </form>
           ) : null}
@@ -536,10 +543,16 @@ function GroupPostDetailView({
           <form className="comment-form-inline" onSubmit={(event) => onCreateComment(post.id, event)}>
             <textarea name="content" value={commentDraft.content} onChange={(event) => onCommentDraftChange(post.id, event)} rows="3" placeholder="Write a comment" />
             <div className="comment-form-actions">
-              <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={(event) => onCommentDraftChange(post.id, event)} />
+              <UploadField
+                name="image_file"
+                accept="image/jpeg,image/png,image/gif"
+                file={commentDraft.image_file}
+                onChange={(event) => onCommentDraftChange(post.id, event)}
+                title="Attach Comment Image"
+                disabled={loading}
+              />
               <button className="primary-button" type="submit" disabled={loading}>Send comment</button>
             </div>
-            {commentDraft.image_file ? <p className="inline-note">Attached: {commentDraft.image_file.name}</p> : null}
           </form>
         </section>
       </div>

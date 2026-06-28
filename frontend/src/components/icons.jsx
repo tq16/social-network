@@ -114,19 +114,6 @@ export const MessageIcon = (props) => (
   />
 );
 
-export const ImageIcon = (props) => (
-  <Icon
-    {...props}
-    paths={
-      <>
-        <rect x="3" y="3" width="18" height="18" rx="2" />
-        <circle cx="9" cy="9" r="2" />
-        <path d="m21 15-3.5-3.5a2 2 0 0 0-2.8 0L6 21" />
-      </>
-    }
-  />
-);
-
 export const LinkIcon = (props) => (
   <Icon
     {...props}
@@ -190,6 +177,67 @@ export const EyeOffIcon = (props) => (
         <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
         <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
         <line x1="2" y1="2" x2="22" y2="22" />
+      </>
+    }
+  />
+);
+
+export const CheckIcon = (props) => (
+  <Icon
+    {...props}
+    paths={
+      <>
+        <path d="M20 6 9 17l-5-5" />
+      </>
+    }
+  />
+);
+
+export const AlertCircleIcon = (props) => (
+  <Icon
+    {...props}
+    paths={
+      <>
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 8v4" />
+        <path d="M12 16h.01" />
+      </>
+    }
+  />
+);
+
+export const ChevronDownIcon = (props) => (
+  <Icon
+    {...props}
+    paths={
+      <>
+        <path d="m6 9 6 6 6-6" />
+      </>
+    }
+  />
+);
+
+export const UploadCloudIcon = (props) => (
+  <Icon
+    {...props}
+    paths={
+      <>
+        <path d="M16 16 12 12l-4 4" />
+        <path d="M12 12v9" />
+        <path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3" />
+        <path d="M16 16h1a3 3 0 0 0 0-6" />
+      </>
+    }
+  />
+);
+
+export const XIcon = (props) => (
+  <Icon
+    {...props}
+    paths={
+      <>
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
       </>
     }
   />

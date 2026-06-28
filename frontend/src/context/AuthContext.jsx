@@ -5,12 +5,11 @@
 // Status messages and navigation stay in the route container (AppRoutes) so
 // this context only owns auth state + the auth API calls — same logic that
 // used to live inside App.jsx.
-import { createContext, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
+import { AuthContext } from "./AuthContextValue.js";
 import * as authService from "../services/authService.jsx";
 import { getMyProfile } from "../services/profileService.jsx";
-
-export const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);

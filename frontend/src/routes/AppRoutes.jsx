@@ -59,7 +59,6 @@ export function AppRoutes() {
     currentUser,
     setCurrentUser,
     myProfile,
-    setMyProfile,
     sessionReady,
     loadMyProfile,
     login,
@@ -132,6 +131,8 @@ export function AppRoutes() {
   const groupSpaceID = path.match(/^\/groups\/(\d+)$/)?.[1] || "";
   const profileDetailID = path.match(/^\/people\/(\d+)$/)?.[1] || "";
   const profileListMatch = path.match(/^\/people\/(\d+)\/(followers|following)$/);
+  const profileListUserID = profileListMatch?.[1] || "";
+  const profileListType = profileListMatch?.[2] || "";
   const postDetail = postDetailID
     ? [...feed, ...myPosts].find((post) => Number(post.id) === Number(postDetailID))
     : null;
@@ -219,8 +220,8 @@ export function AppRoutes() {
       if (profileDetailID) {
         void loadViewedProfile(profileDetailID);
       }
-      if (profileListMatch) {
-        void loadProfileList(profileListMatch[1], profileListMatch[2]);
+      if (profileListUserID && profileListType) {
+        void loadProfileList(profileListUserID, profileListType);
       }
       if (incoming.action === "follow_request_accepted") {
         showTemporaryStatus("Follow request accepted.");
@@ -340,12 +341,12 @@ export function AppRoutes() {
   }, [currentUser, sessionReady, profileDetailID]);
 
   useEffect(() => {
-    if (!currentUser || !sessionReady || !profileListMatch) {
+    if (!currentUser || !sessionReady || !profileListUserID || !profileListType) {
       return;
     }
 
-    void loadProfileList(profileListMatch[1], profileListMatch[2]);
-  }, [currentUser, sessionReady, path]);
+    void loadProfileList(profileListUserID, profileListType);
+  }, [currentUser, sessionReady, profileListUserID, profileListType]);
 
   useEffect(() => {
     if (!currentUser || !sessionReady || !groupSpaceID) {
@@ -353,6 +354,8 @@ export function AppRoutes() {
     }
 
     void openGroupSpace(groupSpaceID);
+    // Route-derived group loading should only rerun when the URL id or auth readiness changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, sessionReady, groupSpaceID]);
 
   useEffect(() => {
@@ -1488,6 +1491,7 @@ export function AppRoutes() {
       <RegisterPage
         form={registerForm}
         loading={loading}
+        status={visibleStatus}
         onChange={updateRegisterField}
         onSubmit={handleRegister}
         onNavigate={navigate}
@@ -1524,14 +1528,14 @@ export function AppRoutes() {
         onOpenProfile={(userID) => navigate(`/people/${userID}`)}
       />
     );
-  } else if (profileListMatch) {
+  } else if (profileListUserID && profileListType) {
     authedView = (
       <ProfileListPage
         currentUser={currentUser}
-        title={profileListMatch[2] === "followers" ? "Followers" : "Following"}
+        title={profileListType === "followers" ? "Followers" : "Following"}
         users={profileList}
         loading={profileListLoading}
-        onBack={() => navigate(`/people/${profileListMatch[1]}`)}
+        onBack={() => navigate(`/people/${profileListUserID}`)}
         onOpenProfile={(userID) => navigate(`/people/${userID}`)}
       />
     );
@@ -1671,7 +1675,6 @@ export function AppRoutes() {
     authedView = (
       <NotificationsPage
         notifications={notifications}
-        unreadNotifications={unreadNotifications}
         pendingRequests={pendingRequests}
         groupInvitations={groupInvitations}
         groupJoinRequests={groupJoinRequests}

@@ -24,7 +24,6 @@ export const initialRegisterForm = {
   first_name: "",
   last_name: "",
   date_of_birth: "",
-  avatar_url: "",
   avatar_file: null,
   nickname: "",
   about_me: "",

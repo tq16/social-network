@@ -6,11 +6,11 @@ import { BellIcon, HomeIcon, MessageIcon, UserIcon, UsersIcon } from "../icons";
 import { displayName } from "../../utils/helpers.jsx";
 
 const NAV_ITEMS = [
-  { path: "/", label: "Home", Icon: HomeIcon },
-  { path: "/profile", label: "Profile", Icon: UserIcon },
-  { path: "/groups", label: "Groups", Icon: UsersIcon },
-  { path: "/messages", label: "Messages", Icon: MessageIcon },
-  { path: "/notifications", label: "Notifications", Icon: BellIcon },
+  { path: "/", label: "Home", icon: <HomeIcon /> },
+  { path: "/profile", label: "Profile", icon: <UserIcon /> },
+  { path: "/groups", label: "Groups", icon: <UsersIcon /> },
+  { path: "/messages", label: "Messages", icon: <MessageIcon /> },
+  { path: "/notifications", label: "Notifications", icon: <BellIcon /> },
 ];
 
 export function Sidebar({
@@ -47,16 +47,14 @@ export function Sidebar({
       ) : null}
 
       <nav className="sidebar-nav">
-        {NAV_ITEMS.map(({ path: itemPath, label, Icon }) => (
+        {NAV_ITEMS.map(({ path: itemPath, label, icon }) => (
           <button
             key={itemPath}
             type="button"
             className={path === itemPath ? "sidebar-link active" : "sidebar-link"}
             onClick={() => onNavigate(itemPath)}
           >
-            <span className="sidebar-link-icon">
-              <Icon />
-            </span>
+            <span className="sidebar-link-icon">{icon}</span>
             <span className="sidebar-link-label">{label}</span>
             {itemPath === "/notifications" && unreadNotifications > 0 ? (
               <span className="sidebar-badge">{unreadNotifications}</span>

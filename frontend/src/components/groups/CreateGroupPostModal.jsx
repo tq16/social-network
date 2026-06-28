@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { UploadField } from "../common/UploadField";
+
 export function CreateGroupPostModal({ groups, form, loading, onChange, onSubmit, onClose }) {
   const [selectedGroupID, setSelectedGroupID] = useState("");
   const selectedGroup = groups.find((group) => String(group.id) === String(selectedGroupID));
@@ -75,10 +77,14 @@ export function CreateGroupPostModal({ groups, form, loading, onChange, onSubmit
                 Post text
                 <textarea name="content" value={form.content} onChange={onChange} rows="4" placeholder="Share something with the group" autoFocus />
               </label>
-              <label>
-                Image upload
-                <input name="image_file" type="file" accept="image/jpeg,image/png,image/gif" onChange={onChange} />
-              </label>
+              <UploadField
+                name="image_file"
+                accept="image/jpeg,image/png,image/gif"
+                file={form.image_file}
+                onChange={onChange}
+                title="Upload Group Post Image"
+                disabled={loading}
+              />
 
               <div className="event-modal-actions">
                 <button className="ghost-button" type="button" onClick={() => setSelectedGroupID("")} disabled={loading}>
