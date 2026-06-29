@@ -379,8 +379,14 @@ func (h *Handler) CreateEvent(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "event_time must use datetime-local or RFC3339 format")
 		return
 	}
+	votingDuration, ok := allowedVotingDuration(req.VotingDurationSeconds)
+	if !ok {
+		writeJSONError(w, http.StatusBadRequest, "voting_duration_seconds must be one of the supported options")
+		return
+	}
+	votingExpiresAt := time.Now().UTC().Add(votingDuration)
 
-	event, err := h.Groups.CreateEvent(groupID, userID, req.Title, req.Description, eventTime)
+	event, err := h.Groups.CreateEvent(groupID, userID, req.Title, req.Description, eventTime, votingExpiresAt)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to create event")
 		return
@@ -510,12 +516,40 @@ func (h *Handler) RespondToEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.Groups.SetEventResponse(eventID, userID, req.Response); err != nil {
+	currentEvent, err := h.Groups.GetEvent(eventID, userID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to load event")
+		return
+	}
+	if !currentEvent.VotingIsOpen {
+		writeJSONError(w, http.StatusBadRequest, "Voting is closed for this event.")
+		return
+	}
+
+	event, cleared, err := h.Groups.SetEventResponse(eventID, userID, req.Response)
+	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to save event response")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"message": "event response saved"})
+	message := "event response saved"
+	if cleared {
+		message = "event response cleared"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"message": message,
+		"event":   event,
+		"cleared": cleared,
+	})
+}
+
+func allowedVotingDuration(seconds int) (time.Duration, bool) {
+	switch seconds {
+	case 5, 1800, 3600, 21600, 43200, 86400:
+		return time.Duration(seconds) * time.Second, true
+	default:
+		return 0, false
+	}
 }
 
 func (h *Handler) respondToInvitation(w http.ResponseWriter, r *http.Request, status string) {

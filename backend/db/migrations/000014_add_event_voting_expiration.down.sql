@@ -1,0 +1,2 @@
+-- SQLite cannot drop columns without rebuilding the table. Keep this migration
+-- intentionally empty so rollback does not risk event data loss.
