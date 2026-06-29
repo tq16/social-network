@@ -9,6 +9,10 @@ export function getUserPosts(userID) {
   return request(`/users/${userID}/posts`);
 }
 
+export function getPost(postID) {
+  return request(`/posts/${postID}`);
+}
+
 export function createPost(formData) {
   return request("/posts", { method: "POST", body: formData });
 }

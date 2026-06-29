@@ -14,6 +14,15 @@ function privacyLabel(value) {
   if (!value) {
     return "Public post";
   }
+  if (value === "selected_followers") {
+    return "Close Friends";
+  }
+  if (value === "followers") {
+    return "Followers";
+  }
+  if (value === "private") {
+    return "Selected followers";
+  }
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 

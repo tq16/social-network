@@ -125,7 +125,25 @@
   text-align: left;
 }
 
-.profile-list-item span:last-child {
+.profile-list-item-managed {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  border: 1px solid var(--line-strong);
+  cursor: default;
+}
+
+.profile-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  justify-content: flex-end;
+}
+
+.profile-list-actions .text-button,
+.profile-list-actions .ghost-button {
+  padding: 0.55rem 0.7rem;
+}
+
+.profile-list-item > span:not(.profile-list-actions) {
   display: grid;
   gap: 0.15rem;
   min-width: 0;

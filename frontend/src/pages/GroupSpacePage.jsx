@@ -1,4 +1,5 @@
 import { GroupDetailsPage } from "./GroupDetailsPage";
+import { BackButton } from "../components/common/BackButton";
 
 export function GroupSpacePage({
   groupID,
@@ -49,12 +50,10 @@ export function GroupSpacePage({
   if (!selectedGroup.is_member) {
     return (
       <section className="group-space-shell">
+        <BackButton onClick={onBack}>Back to Groups</BackButton>
         <article className="groups-empty-card">
           <h3>Group preview</h3>
           <p className="muted">This group is not available as a full space until you are a member.</p>
-          <button className="ghost-button" type="button" onClick={onBack}>
-            Back to Groups
-          </button>
         </article>
       </section>
     );

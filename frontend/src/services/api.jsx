@@ -33,18 +33,27 @@ export async function request(pathname, options = {}) {
   }
 
   const text = await response.text();
+  const contentType = response.headers.get("content-type") || "";
+  const isJSON = contentType.toLowerCase().includes("application/json");
   let data = null;
 
-  if (text) {
+  if (text && isJSON) {
     try {
       data = JSON.parse(text);
     } catch {
-      throw new Error(`Expected JSON from ${pathname}, but received a non-JSON response.`);
+      throw new Error(`Invalid JSON response from ${pathname}.`);
     }
   }
 
   if (!response.ok) {
-    throw new Error(data?.error || text || `Request failed with status ${response.status}`);
+    if (!isJSON && text) {
+      throw new Error(`Expected JSON from ${pathname}, but received a non-JSON response.`);
+    }
+    throw new Error(data?.error || data?.message || text || `Request failed with status ${response.status}`);
+  }
+
+  if (text && !isJSON) {
+    throw new Error(`Expected JSON from ${pathname}, but received a non-JSON response.`);
   }
 
   return data;

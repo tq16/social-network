@@ -9,7 +9,7 @@ export function PostForm({ user, form, loading, onChange, onSubmit, variant = "d
         <select name="privacy" value={form.privacy} onChange={onChange}>
           <option value="public">Public</option>
           <option value="followers">Followers only</option>
-          <option value="private">Selected followers only</option>
+          <option value="selected_followers">Close Friends</option>
         </select>
         {form.privacy === "private" ? (
           <input
@@ -63,7 +63,7 @@ export function PostForm({ user, form, loading, onChange, onSubmit, variant = "d
         <select name="privacy" value={form.privacy} onChange={onChange}>
           <option value="public">Public</option>
           <option value="followers">Followers only</option>
-          <option value="private">Selected followers only</option>
+          <option value="selected_followers">Close Friends</option>
         </select>
         {form.privacy === "private" ? (
           <input

@@ -44,3 +44,15 @@ export function getFollowRequests() {
 export function decideFollowRequest(requestID, action) {
   return request(`/follow-requests/${requestID}/${action}`, { method: "POST" });
 }
+
+export function getSelectedFollowers() {
+  return request("/selected-followers");
+}
+
+export function addSelectedFollower(followerID) {
+  return request(`/selected-followers/${followerID}`, { method: "POST" });
+}
+
+export function removeSelectedFollower(followerID) {
+  return request(`/selected-followers/${followerID}`, { method: "DELETE" });
+}

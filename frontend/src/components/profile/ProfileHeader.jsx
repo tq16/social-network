@@ -1,7 +1,7 @@
 // Compact profile summary card (avatar, cover, follower/following counts).
 // This is the former ProfileCard component, used in the left rail and pages.
 import { Avatar } from "../common/Avatar";
-import { displayName } from "../../utils/helpers.jsx";
+import { displayAboutMe, displayName } from "../../utils/helpers.jsx";
 
 export function ProfileHeader({ user, followersCount = 0, followingCount = 0, onOpenFollowers, onOpenFollowing }) {
   return (
@@ -15,7 +15,7 @@ export function ProfileHeader({ user, followersCount = 0, followingCount = 0, on
             <span className="visibility-pill">{user.is_private ? "Private profile" : "Public profile"}</span>
           </div>
         </div>
-        <p className="profile-bio">{user.about_me || "No bio yet."}</p>
+        <p className="profile-bio">{displayAboutMe(user.about_me)}</p>
         <dl className="profile-meta">
           <button type="button" onClick={onOpenFollowers}>
             <dt>Followers</dt>

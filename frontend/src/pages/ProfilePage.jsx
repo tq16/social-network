@@ -6,7 +6,8 @@ import { Avatar } from "../components/common/Avatar";
 import { MiniUserList } from "../components/common/MiniUserList";
 import { UploadField } from "../components/common/UploadField";
 import { FeedList } from "../components/posts/PostCard";
-import { displayName } from "../utils/helpers.jsx";
+import { FollowRequestSummary } from "../components/profile/FollowRequestSummary";
+import { displayAboutMe, displayName, formatDateOfBirth } from "../utils/helpers.jsx";
 
 function profileHandle(user) {
   if (user.nickname) {
@@ -54,7 +55,7 @@ export function ProfilePage({
               <span className="visibility-pill">{myProfile?.is_private ? "Private profile" : "Public profile"}</span>
             </div>
 
-            <p className="profile-hero-bio">{currentUser.about_me || "No bio yet."}</p>
+            <p className="profile-hero-bio">{displayAboutMe(currentUser.about_me)}</p>
 
             <dl className="profile-social-counts">
               <div>
@@ -191,7 +192,7 @@ export function ProfilePage({
             </div>
             <div>
               <dt>Date Of Birth</dt>
-              <dd>{currentUser.date_of_birth || "N/A"}</dd>
+              <dd>{formatDateOfBirth(currentUser.date_of_birth)}</dd>
             </div>
             <div>
               <dt>Visibility</dt>
@@ -201,46 +202,14 @@ export function ProfilePage({
         </article>
 
         <article className="profile-info-card">
-          <h3>Stats</h3>
-          <div className="profile-stat-grid">
-            <span>
-              <strong>{myPosts.length}</strong>
-              Posts
-            </span>
-            <span>
-              <strong>{myFollowers.length}</strong>
-              Followers
-            </span>
-            <span>
-              <strong>{myFollowing.length}</strong>
-              Following
-            </span>
-          </div>
-        </article>
-
-        <article className="profile-info-card">
-          <h3>Network</h3>
-          <div className="stats-grid">
-            <span>
-              <strong>{myFollowers.length}</strong>
-              Followers
-            </span>
-            <span>
-              <strong>{myFollowing.length}</strong>
-              Following
-            </span>
-          </div>
-        </article>
-
-        <article className="profile-info-card">
           <h3>Requests</h3>
           {pendingRequests.length === 0 ? (
-            <p className="muted">No requests.</p>
+            <p className="muted">No pending follow requests.</p>
           ) : (
             <div className="request-list">
               {pendingRequests.map((request) => (
                 <div className="mini-request" key={request.id}>
-                  <p>{request.requester_name || request.nickname || request.email || "Someone"} wants to follow you.</p>
+                  <FollowRequestSummary request={request} />
                   <div className="button-row">
                     <button
                       className="primary-button"

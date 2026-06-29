@@ -21,6 +21,7 @@ import {
   initialLoginForm,
   initialPostForm,
   initialRegisterForm,
+  normalizeAboutMe,
   shouldShowStatus,
   userLabel,
 } from "../utils/helpers.jsx";
@@ -124,6 +125,7 @@ export function AppRoutes() {
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [isCreateEventOpen, setIsCreateEventOpen] = useState(false);
   const [openPostID, setOpenPostID] = useState("");
+  const [postDetailPost, setPostDetailPost] = useState(null);
   const statusTimerRef = useRef(null);
   const notificationTimerRef = useRef(null);
   const visibleStatus = shouldShowStatus(status) ? status : "";
@@ -133,9 +135,10 @@ export function AppRoutes() {
   const profileListMatch = path.match(/^\/people\/(\d+)\/(followers|following)$/);
   const profileListUserID = profileListMatch?.[1] || "";
   const profileListType = profileListMatch?.[2] || "";
-  const postDetail = postDetailID
+  const cachedPostDetail = postDetailID
     ? [...feed, ...myPosts].find((post) => Number(post.id) === Number(postDetailID))
     : null;
+  const postDetail = postDetailID ? cachedPostDetail || postDetailPost : null;
   const drawerPost = openPostID
     ? [...feed, ...myPosts].find((post) => Number(post.id) === Number(openPostID))
     : null;
@@ -324,8 +327,25 @@ export function AppRoutes() {
       setCommentsByPost({});
       setCommentDrafts({});
       setCommentLoading({});
+      setPostDetailPost(null);
     }
   }, [currentUser]);
+
+  useEffect(() => {
+    if (!currentUser || !sessionReady || !postDetailID) {
+      setPostDetailPost(null);
+      return;
+    }
+
+    if (cachedPostDetail) {
+      setPostDetailPost(cachedPostDetail);
+      return;
+    }
+
+    void loadPostDetail(postDetailID);
+    // Route-derived post loading should only rerun when the URL id, cached match, or auth readiness changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser, sessionReady, postDetailID, cachedPostDetail?.id]);
 
   useEffect(() => {
     if (!currentUser || !sessionReady) {
@@ -367,7 +387,7 @@ export function AppRoutes() {
       first_name: myProfile.first_name || "",
       last_name: myProfile.last_name || "",
       nickname: myProfile.nickname || "",
-      about_me: myProfile.about_me || "",
+      about_me: normalizeAboutMe(myProfile.about_me),
       avatar_file: null,
       is_private: Boolean(myProfile.is_private),
     });
@@ -413,6 +433,26 @@ export function AppRoutes() {
     ]);
     setMyFollowers(followersData.followers || []);
     setMyFollowing(followingData.following || []);
+  }
+
+  async function handleToggleSelectedFollower(user) {
+    setLoading(true);
+    try {
+      const data = user.isSelectedFollower
+        ? await profileService.removeSelectedFollower(user.id)
+        : await profileService.addSelectedFollower(user.id);
+      setStatus(data.message || (user.isSelectedFollower ? "Removed from Close Friends" : "Added to Close Friends"));
+      if (profileListUserID && profileListType) {
+        await loadProfileList(profileListUserID, profileListType);
+      }
+      if (currentUser) {
+        await loadMyNetwork(currentUser.id);
+      }
+    } catch (error) {
+      setStatus(error.message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   function navigate(nextPath, replace = false) {
@@ -572,6 +612,16 @@ export function AppRoutes() {
       const data = await postService.getUserPosts(userID);
       setMyPosts(Array.isArray(data) ? data : []);
     } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  async function loadPostDetail(postID) {
+    try {
+      const data = await postService.getPost(postID);
+      setPostDetailPost(data.post || null);
+    } catch (error) {
+      setPostDetailPost(null);
       setStatus(error.message);
     }
   }
@@ -891,7 +941,8 @@ export function AppRoutes() {
       formData.append("first_name", editProfileForm.first_name.trim());
       formData.append("last_name", editProfileForm.last_name.trim());
       formData.append("nickname", editProfileForm.nickname.trim());
-      formData.append("about_me", editProfileForm.about_me.trim());
+      const submittedAboutMe = editProfileForm.about_me.trim();
+      formData.append("about_me", submittedAboutMe);
       formData.append("is_private", String(Boolean(editProfileForm.is_private)));
       if (editProfileForm.avatar_file) {
         formData.append("avatar_file", editProfileForm.avatar_file);
@@ -909,7 +960,7 @@ export function AppRoutes() {
             first_name: data.profile.first_name ?? prev.first_name,
             last_name: data.profile.last_name ?? prev.last_name,
             nickname: data.profile.nickname ?? prev.nickname,
-            about_me: data.profile.about_me ?? prev.about_me,
+            about_me: normalizeAboutMe(data.profile.about_me ?? submittedAboutMe),
             avatar_url: data.profile.avatar_url ?? prev.avatar_url,
             is_private: data.profile.is_private ?? prev.is_private,
           };
@@ -1537,6 +1588,8 @@ export function AppRoutes() {
         loading={profileListLoading}
         onBack={() => navigate(`/people/${profileListUserID}`)}
         onOpenProfile={(userID) => navigate(`/people/${userID}`)}
+        canManageSelectedFollowers={profileListType === "followers" && Number(profileListUserID) === Number(currentUser.id)}
+        onToggleSelectedFollower={handleToggleSelectedFollower}
       />
     );
   } else if (groupSpaceID) {

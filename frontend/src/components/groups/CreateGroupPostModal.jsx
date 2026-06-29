@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { BackButton } from "../common/BackButton";
 import { UploadField } from "../common/UploadField";
 
 export function CreateGroupPostModal({ groups, form, loading, onChange, onSubmit, onClose }) {
@@ -87,9 +88,7 @@ export function CreateGroupPostModal({ groups, form, loading, onChange, onSubmit
               />
 
               <div className="event-modal-actions">
-                <button className="ghost-button" type="button" onClick={() => setSelectedGroupID("")} disabled={loading}>
-                  Back
-                </button>
+                <BackButton onClick={() => setSelectedGroupID("")} disabled={loading}>Back</BackButton>
                 <button className="ghost-button" type="button" onClick={onClose} disabled={loading}>
                   Cancel
                 </button>

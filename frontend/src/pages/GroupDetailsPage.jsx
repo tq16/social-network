@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Avatar } from "../components/common/Avatar";
+import { BackButton } from "../components/common/BackButton";
 import { UploadField } from "../components/common/UploadField";
 import {
   commentAuthorLabel,
@@ -130,10 +131,7 @@ export function GroupDetailsPage({
               <p>{selectedGroup.description || "No description yet."}</p>
             </div>
             <div className="group-space-actions" aria-label="Group actions">
-              <button className="group-action-button" type="button" onClick={onClose}>
-                <span aria-hidden="true">←</span>
-                Back to Groups
-              </button>
+              <BackButton onClick={onClose}>Back to Groups</BackButton>
               <button
                 className={isDetailsOpen ? "group-action-button details-active" : "group-action-button"}
                 type="button"
@@ -497,9 +495,7 @@ function GroupPostDetailView({
     <div className={isClosing ? "group-post-detail is-closing" : "group-post-detail"}>
       <header className="group-post-detail-toolbar">
         <div>
-          <button className="group-post-back" type="button" onClick={onBack} aria-label="Back to group posts">
-            ←
-          </button>
+          <BackButton onClick={onBack}>Back to posts</BackButton>
           <h3>Group Post</h3>
         </div>
         {Number(post.user_id) === Number(currentUser.id) ? (

@@ -17,6 +17,9 @@ export const HIDDEN_STATUS_PREFIXES = [
   "New private message received.",
 ];
 
+const DEVELOPMENT_ABOUT_ME_PATTERN =
+  /^Development test account \d{2} for social graph, privacy, posts, and messaging flows\.$/;
+
 // ─── Initial form shapes ────────────────────────────────────────────────────
 export const initialRegisterForm = {
   email: "",
@@ -93,6 +96,27 @@ export function userLabel(user) {
     return "Unknown user";
   }
   return user.nickname || `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email || "Unknown user";
+}
+
+export function normalizeAboutMe(value) {
+  if (!value) {
+    return "";
+  }
+
+  const aboutMe = String(value);
+  return DEVELOPMENT_ABOUT_ME_PATTERN.test(aboutMe.trim()) ? "" : aboutMe;
+}
+
+export function displayAboutMe(value) {
+  return normalizeAboutMe(value) || "no bio yet";
+}
+
+export function formatDateOfBirth(dateOfBirth) {
+  if (!dateOfBirth) {
+    return "N/A";
+  }
+
+  return String(dateOfBirth).split("T")[0];
 }
 
 export function shouldShowStatus(status) {

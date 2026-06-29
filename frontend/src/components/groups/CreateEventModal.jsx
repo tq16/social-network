@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { BackButton } from "../common/BackButton";
+
 export function CreateEventModal({
   groups,
   form,
@@ -103,9 +105,7 @@ export function CreateEventModal({
               </label>
 
               <div className="event-modal-actions">
-                <button className="ghost-button" type="button" onClick={() => setSelectedGroupID("")} disabled={loading}>
-                  Back
-                </button>
+                <BackButton onClick={() => setSelectedGroupID("")} disabled={loading}>Back</BackButton>
                 <button className="ghost-button" type="button" onClick={onClose} disabled={loading}>
                   Cancel
                 </button>

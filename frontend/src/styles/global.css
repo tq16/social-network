@@ -601,6 +601,88 @@ textarea {
   background: rgba(255, 255, 255, 0.08);
 }
 
+.back-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: 8px;
+  width: fit-content;
+  height: 38px;
+  margin: 0;
+  padding: 0 0.65rem 0 0.45rem;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #d7e5ff;
+  box-shadow: none;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: nowrap;
+  transition:
+    background 200ms ease,
+    color 200ms ease,
+    opacity 200ms ease;
+}
+
+.back-button:hover:not(:disabled) {
+  transform: none;
+  background: var(--surface-hover);
+  color: var(--text);
+  box-shadow: none;
+}
+
+.back-button:active:not(:disabled) {
+  transform: none;
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.back-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.18);
+}
+
+.back-button-icon {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.9;
+  transition:
+    transform 200ms ease,
+    color 200ms ease,
+    opacity 200ms ease;
+}
+
+.back-button:hover:not(:disabled) .back-button-icon {
+  transform: translateX(-2px);
+  color: #cbd5e1;
+  opacity: 1;
+}
+
+.back-button:active:not(:disabled) .back-button-icon {
+  transform: translateX(-1px);
+}
+
+.center-layout > .back-button {
+  margin-bottom: 1.25rem;
+}
+
+.post-detail-layout > .back-button,
+.public-profile-layout > .back-button,
+.profile-list-page > .back-button {
+  margin-bottom: 0.45rem;
+}
+
+.group-space-shell > .back-button {
+  margin-bottom: 0.35rem;
+}
+
 .danger {
   color: var(--danger);
 }
@@ -865,11 +947,6 @@ textarea {
   gap: 0.8rem;
 }
 
-.post-detail-back {
-  width: fit-content;
-  padding-left: 0;
-}
-
 .post-detail-card {
   cursor: default;
 }
@@ -953,6 +1030,28 @@ textarea {
   gap: 0.95rem;
 }
 
+.follow-request-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.follow-request-message {
+  display: grid;
+  gap: 0.12rem;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.follow-request-message strong {
+  overflow-wrap: anywhere;
+}
+
+.follow-request-message span {
+  overflow-wrap: anywhere;
+}
 
 .post-actions {
   justify-content: space-between;

@@ -1,7 +1,8 @@
 // Another user's profile, with privacy-aware details and follow actions.
 import { Avatar } from "../components/common/Avatar";
+import { BackButton } from "../components/common/BackButton";
 import { FollowButton } from "../components/profile/FollowButton";
-import { displayName } from "../utils/helpers.jsx";
+import { displayAboutMe, displayName, formatDateOfBirth } from "../utils/helpers.jsx";
 
 export function PublicProfilePage({
   currentUser,
@@ -16,11 +17,9 @@ export function PublicProfilePage({
   if (!profile) {
     return (
       <section className="center-layout">
+        <BackButton onClick={onBack}>Back</BackButton>
         <article className="empty-feed">
           <h3>Profile not found.</h3>
-          <button className="ghost-button" type="button" onClick={onBack}>
-            Back
-          </button>
         </article>
       </section>
     );
@@ -30,9 +29,7 @@ export function PublicProfilePage({
 
   return (
     <section className="center-layout public-profile-layout">
-      <button className="text-button post-detail-back" type="button" onClick={onBack}>
-        Back
-      </button>
+      <BackButton onClick={onBack}>Back</BackButton>
       <article className="profile-card public-profile-card">
         <div className="cover" />
         <div className="profile-body">
@@ -46,7 +43,7 @@ export function PublicProfilePage({
 
           {profile.can_view_private ? (
             <>
-              <p className="profile-bio">{profile.about_me || "No bio yet."}</p>
+              <p className="profile-bio">{displayAboutMe(profile.about_me)}</p>
               <dl className="profile-meta profile-details public-profile-details">
                 <div>
                   <dt>First Name</dt>
@@ -66,7 +63,7 @@ export function PublicProfilePage({
                 </div>
                 <div>
                   <dt>Date Of Birth</dt>
-                  <dd>{profile.date_of_birth}</dd>
+                  <dd>{formatDateOfBirth(profile.date_of_birth)}</dd>
                 </div>
               </dl>
             </>

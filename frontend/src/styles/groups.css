@@ -24,10 +24,6 @@
   overflow: hidden;
 }
 
-.group-space-back {
-  width: fit-content;
-}
-
 .groups-hero,
 .groups-section,
 .groups-panel-card,
@@ -802,28 +798,6 @@
 .group-post-detail-toolbar h3 {
   margin: 0;
   color: #f4f7ff;
-}
-
-.group-post-back {
-  display: inline-grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  padding: 0;
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  border-radius: 12px;
-  background: rgba(7, 11, 20, 0.6);
-  color: #dbeafe;
-  box-shadow: none;
-  font-size: 1.1rem;
-  font-weight: 900;
-}
-
-.group-post-back:hover:not(:disabled),
-.group-post-back:focus-visible {
-  transform: translateY(-1px);
-  border-color: rgba(124, 58, 237, 0.42);
-  background: rgba(124, 58, 237, 0.14);
 }
 
 .group-post-delete {

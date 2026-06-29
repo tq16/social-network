@@ -1,6 +1,7 @@
 // Home right-rail "Connections" card: search users, pending follow requests,
 // and the people you follow. Extracted verbatim from App.jsx.
 import { MiniUserList } from "../common/MiniUserList";
+import { FollowRequestSummary } from "./FollowRequestSummary";
 
 export function FollowPanel({
   followTargetLogin,
@@ -37,12 +38,12 @@ export function FollowPanel({
         <section className="people-section">
           <h4>Requests</h4>
           {pendingRequests.length === 0 ? (
-            <p className="muted">No requests.</p>
+            <p className="muted">No pending follow requests.</p>
           ) : (
             <div className="request-list">
               {pendingRequests.map((request) => (
                 <div className="mini-request" key={request.id}>
-                  <p>{request.requester_name || request.nickname || request.email || "Someone"} wants to follow you.</p>
+                  <FollowRequestSummary request={request} />
                   <div className="button-row">
                     <button
                       className="primary-button"
