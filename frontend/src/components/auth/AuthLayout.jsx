@@ -64,6 +64,7 @@ export function AuthLayout({ active, onNavigate, children }) {
           <div className="auth-form-slot">{children}</div>
         </div>
       </div>
+      <div ></div>
     </section>
   );
 }

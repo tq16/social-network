@@ -3,6 +3,7 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    container_name: social-network-backend
     environment:
       PORT: "8080"
       DB_PATH: /data/social-network.db
@@ -12,21 +13,28 @@ services:
     volumes:
       - social-network-data:/data
       - social-network-uploads:/app/uploads
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
+    networks:
+      - social-network
+    restart: unless-stopped
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+    container_name: social-network-frontend
     depends_on:
-      backend:
-        condition: service_healthy
+      - backend
     ports:
       - "${FRONTEND_PORT:-5173}:80"
+    networks:
+      - social-network
+    restart: unless-stopped
+    environment:
+      - REACT_APP_API_URL=http://localhost:${BACKEND_PORT:-8080}
+
+networks:
+  social-network:
+    driver: bridge
 
 volumes:
   social-network-data:

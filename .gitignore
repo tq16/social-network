@@ -3,3 +3,6 @@
 *.db-wal
 .gocache/
 .gomodcache/
+
+# Local Docker run helper
+zrun.txt
