@@ -1,10 +1,13 @@
 // The private conversation panel: header, lookup form, scrollable thread
 // (with "load older on scroll-up" behavior) and the composer.
 // All scroll logic is carried over verbatim from the old MessagesPage.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Avatar } from "../common/Avatar";
+import { SmileIcon } from "../icons";
 import { MessageBubble } from "./MessageBubble";
+
+const EMOJI_OPTIONS = ["😀", "😂", "😊", "😍", "😎", "🥳", "😢", "😮", "👍", "👏", "🙏", "❤️", "🔥", "✨", "🎉", "💬"];
 
 export function ChatWindow({
   currentUser,
@@ -20,8 +23,10 @@ export function ChatWindow({
   onSendChat,
 }) {
   const threadRef = useRef(null);
+  const textareaRef = useRef(null);
   const previousScrollHeightRef = useRef(0);
   const loadingOlderRef = useRef(false);
+  const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
   const hasActiveConversation = Boolean(chatForm.target_user_id);
 
   useEffect(() => {
@@ -62,6 +67,28 @@ export function ChatWindow({
     });
   }
 
+  function insertEmoji(emoji) {
+    const textarea = textareaRef.current;
+    const content = chatForm.content || "";
+    const start = textarea?.selectionStart ?? content.length;
+    const end = textarea?.selectionEnd ?? start;
+    const nextContent = content.slice(0, start) + emoji + content.slice(end);
+    const cursorPosition = start + emoji.length;
+
+    onChatChange({ target: { name: "content", value: nextContent } });
+    setIsEmojiPickerOpen(false);
+
+    window.requestAnimationFrame(() => {
+      textarea?.focus();
+      textarea?.setSelectionRange(cursorPosition, cursorPosition);
+    });
+  }
+
+  function handleComposerSubmit(event) {
+    setIsEmojiPickerOpen(false);
+    onSendChat(event);
+  }
+
   return (
     <section className="messages-panel">
       {hasActiveConversation ? (
@@ -95,14 +122,41 @@ export function ChatWindow({
             )}
           </div>
 
-          <form className="message-composer" onSubmit={onSendChat}>
-            <textarea
-              name="content"
-              value={chatForm.content}
-              onChange={onChatChange}
-              rows="2"
-              placeholder="Write a message..."
-            />
+          <form className="message-composer" onSubmit={handleComposerSubmit}>
+            <div className="message-input-wrap">
+              <textarea
+                ref={textareaRef}
+                name="content"
+                value={chatForm.content}
+                onChange={onChatChange}
+                rows="2"
+                placeholder="Write a message..."
+              />
+              <button
+                className="emoji-picker-toggle"
+                type="button"
+                aria-label="Add emoji"
+                title="Add emoji"
+                onClick={() => setIsEmojiPickerOpen((open) => !open)}
+              >
+                <SmileIcon />
+              </button>
+              {isEmojiPickerOpen ? (
+                <div className="emoji-picker" role="menu" aria-label="Choose emoji">
+                  {EMOJI_OPTIONS.map((emoji) => (
+                    <button
+                      className="emoji-option"
+                      type="button"
+                      key={emoji}
+                      aria-label={`Insert ${emoji}`}
+                      onClick={() => insertEmoji(emoji)}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
             <button className="primary-button" type="submit" disabled={loading || !chatForm.target_user_id}>Send</button>
           </form>
         </>

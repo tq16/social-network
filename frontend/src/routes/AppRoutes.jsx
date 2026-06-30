@@ -195,11 +195,11 @@ export function AppRoutes() {
         if (prev.some((notification) => notification.id === incoming.id)) {
           return prev;
         }
+        if (!incoming.is_read) {
+          setUnreadNotifications((count) => count + 1);
+        }
         return [incoming, ...prev];
       });
-      if (!incoming.is_read) {
-        setUnreadNotifications((count) => count + 1);
-      }
       if (incoming.type === "follow_request") {
         void loadPendingFollowRequests();
       }
@@ -1526,6 +1526,11 @@ export function AppRoutes() {
     }
   }
 
+  async function openChatFromNotification(user) {
+    await openChatWithUser(user);
+    navigate("/messages");
+  }
+
   if (!sessionReady) {
     return (
       <main className="auth-shell">
@@ -1740,7 +1745,7 @@ export function AppRoutes() {
         onOpenGroup={openGroupFromCard}
         onOpenProfile={(userID) => navigate(`/people/${userID}`)}
         onOpenPost={(postID) => navigate(`/post/${postID}`)}
-        onOpenChat={openChatWithUser}
+        onOpenChat={openChatFromNotification}
       />
     );
   } else if (path === "/") {
