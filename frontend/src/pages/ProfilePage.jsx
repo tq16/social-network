@@ -1,13 +1,12 @@
 // The current user's own profile: summary rail, details card, edit modal,
 // and the user's posts.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Avatar } from "../components/common/Avatar";
-import { MiniUserList } from "../components/common/MiniUserList";
 import { UploadField } from "../components/common/UploadField";
 import { FeedList } from "../components/posts/PostCard";
 import { FollowRequestSummary } from "../components/profile/FollowRequestSummary";
-import { displayAboutMe, displayName, formatDateOfBirth } from "../utils/helpers.jsx";
+import { displayAboutMe, displayName, formatDateOfBirth, userLabel } from "../utils/helpers.jsx";
 
 function profileHandle(user) {
   if (user.nickname) {
@@ -29,12 +28,54 @@ export function ProfilePage({
   onUpdateProfile,
   onDeletePost,
   onOpenPost,
-  onOpenFollowers,
-  onOpenFollowing,
   onRequestDecision,
   onOpenProfile,
 }) {
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [networkModal, setNetworkModal] = useState(null);
+  const [networkSearch, setNetworkSearch] = useState("");
+  const networkUsers = networkModal === "followers" ? myFollowers : myFollowing;
+  const networkTitle = networkModal === "followers" ? "Followers" : "Following";
+  const filteredNetworkUsers = networkUsers.filter((user) => {
+    const value = networkSearch.trim().toLowerCase();
+    if (!value) {
+      return true;
+    }
+    return [user.nickname, user.first_name, user.last_name, user.email, userLabel(user)]
+      .filter(Boolean)
+      .some((field) => String(field).toLowerCase().includes(value));
+  });
+
+  useEffect(() => {
+    if (!networkModal) {
+      return undefined;
+    }
+
+    function handleKeyDown(event) {
+      if (event.key === "Escape") {
+        setNetworkModal(null);
+        setNetworkSearch("");
+      }
+    }
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [networkModal]);
+
+  function openNetworkModal(type) {
+    setNetworkModal(type);
+    setNetworkSearch("");
+  }
+
+  function closeNetworkModal() {
+    setNetworkModal(null);
+    setNetworkSearch("");
+  }
+
+  function openUserProfile(userID) {
+    closeNetworkModal();
+    onOpenProfile(userID);
+  }
 
   return (
     <section className="profile-page-layout">
@@ -62,11 +103,11 @@ export function ProfilePage({
                 <dt>Posts</dt>
                 <dd>{myPosts.length}</dd>
               </div>
-              <button type="button" onClick={() => onOpenFollowers(currentUser.id)}>
+              <button type="button" onClick={() => openNetworkModal("followers")}>
                 <dt>Followers</dt>
                 <dd>{myFollowers.length}</dd>
               </button>
-              <button type="button" onClick={() => onOpenFollowing(currentUser.id)}>
+              <button type="button" onClick={() => openNetworkModal("following")}>
                 <dt>Following</dt>
                 <dd>{myFollowing.length}</dd>
               </button>
@@ -233,12 +274,86 @@ export function ProfilePage({
             </div>
           )}
         </article>
-
-        <article className="profile-info-card">
-          <h3>Following</h3>
-          <MiniUserList users={myFollowing} onSelectUser={(user) => onOpenProfile(user.id)} actionLabel="View" />
-        </article>
       </aside>
+
+      {networkModal ? (
+        <NetworkModal
+          title={networkTitle}
+          users={filteredNetworkUsers}
+          totalUsers={networkUsers.length}
+          search={networkSearch}
+          onSearchChange={setNetworkSearch}
+          onClose={closeNetworkModal}
+          onOpenProfile={openUserProfile}
+        />
+      ) : null}
     </section>
   );
+}
+
+function NetworkModal({ title, users, totalUsers, search, onSearchChange, onClose, onOpenProfile }) {
+  const hasSearch = search.trim() !== "";
+  const emptyMessage = totalUsers === 0 ? `No ${title.toLowerCase()} yet.` : `No matching ${title.toLowerCase()}.`;
+
+  return (
+    <div className="profile-network-backdrop" onMouseDown={onClose} role="presentation">
+      <section
+        className="profile-network-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-network-title"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <header className="profile-network-header">
+          <div>
+            <p className="eyebrow">People</p>
+            <h2 id="profile-network-title">{title}</h2>
+          </div>
+          <button className="ghost-button" type="button" onClick={onClose}>
+            Close
+          </button>
+        </header>
+
+        <label className="profile-network-search">
+          <span>Search users</span>
+          <input
+            value={search}
+            onChange={(event) => onSearchChange(event.target.value)}
+            placeholder="Search by username, name, or email"
+            autoFocus
+          />
+        </label>
+
+        <div className="profile-network-list">
+          {users.length === 0 ? (
+            <p className="muted profile-network-empty">{hasSearch ? emptyMessage : `No ${title.toLowerCase()} yet.`}</p>
+          ) : (
+            users.map((user) => (
+              <div className="profile-network-user" key={user.id}>
+                <Avatar user={user} className="small" />
+                <span>
+                  <strong>{networkUsername(user)}</strong>
+                  {networkDisplayName(user) ? <small>{networkDisplayName(user)}</small> : null}
+                </span>
+                <button className="text-button" type="button" onClick={() => onOpenProfile(user.id)}>
+                  View Profile
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function networkUsername(user) {
+  if (user.nickname) {
+    return `@${user.nickname}`;
+  }
+  return user.email || userLabel(user);
+}
+
+function networkDisplayName(user) {
+  return `${user.first_name || ""} ${user.last_name || ""}`.trim();
 }

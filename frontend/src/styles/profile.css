@@ -498,6 +498,146 @@
   color: #c4b5fd;
 }
 
+.profile-network-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(2, 6, 18, 0.66);
+  backdrop-filter: blur(9px);
+}
+
+.profile-network-modal {
+  width: min(560px, 100%);
+  max-height: min(720px, calc(100vh - 2rem));
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 1rem;
+  padding: clamp(1rem, 2.4vw, 1.35rem);
+  border: 1px solid rgba(124, 152, 214, 0.28);
+  border-radius: 22px;
+  background:
+    radial-gradient(420px 260px at 18% 0%, rgba(124, 58, 237, 0.18), transparent 62%),
+    radial-gradient(320px 220px at 100% 26%, rgba(37, 99, 235, 0.12), transparent 66%),
+    linear-gradient(180deg, rgba(10, 15, 26, 0.94), rgba(5, 9, 18, 0.9));
+  box-shadow:
+    0 0 0 1px rgba(124, 58, 237, 0.08),
+    0 32px 90px rgba(2, 6, 18, 0.66),
+    0 0 92px rgba(124, 58, 237, 0.16);
+  backdrop-filter: blur(24px);
+}
+
+.profile-network-header,
+.profile-network-user {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.profile-network-header {
+  justify-content: space-between;
+}
+
+.profile-network-header h2 {
+  margin: 0;
+  color: #f4f7ff;
+  font-size: 1.35rem;
+}
+
+.profile-network-search {
+  display: grid;
+  gap: 0.45rem;
+  color: #8c9cb8;
+  font-size: 0.78rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.profile-network-search input {
+  width: 100%;
+  border-color: rgba(96, 122, 168, 0.25);
+  background: rgba(10, 15, 26, 0.7);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.profile-network-search input:focus {
+  border-color: rgba(124, 58, 237, 0.6);
+  box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.14);
+  background: rgba(13, 19, 33, 0.9);
+}
+
+.profile-network-list {
+  display: grid;
+  gap: 0.65rem;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 0.2rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(124, 58, 237, 0.44) rgba(10, 15, 26, 0.28);
+}
+
+.profile-network-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.profile-network-list::-webkit-scrollbar-track {
+  background: rgba(10, 15, 26, 0.28);
+  border-radius: 999px;
+}
+
+.profile-network-list::-webkit-scrollbar-thumb {
+  background: rgba(124, 58, 237, 0.44);
+  border-radius: 999px;
+}
+
+.profile-network-user {
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid rgba(96, 122, 168, 0.18);
+  border-radius: 14px;
+  background: rgba(10, 15, 26, 0.5);
+}
+
+.profile-network-user span {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.profile-network-user strong,
+.profile-network-user small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-network-user strong {
+  color: #eef3ff;
+}
+
+.profile-network-user small {
+  color: #8c9cb8;
+}
+
+.profile-network-user .text-button {
+  flex: 0 0 auto;
+  border-color: rgba(124, 58, 237, 0.24);
+  color: #c4b5fd;
+}
+
+.profile-network-empty {
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid rgba(96, 122, 168, 0.18);
+  border-radius: 14px;
+  background: rgba(10, 15, 26, 0.5);
+}
+
 @media (max-width: 1100px) {
   .profile-page-layout {
     grid-template-columns: 1fr;

@@ -66,7 +66,7 @@ func New(config Config) (*App, error) {
 	profileRepo := profiles.NewRepository(database)
 	profileHandler := &profiles.Handler{Profiles: profileRepo, Uploads: uploadService}
 	chatRepo := chat.NewRepository(database)
-	chatHandler := chat.NewHandler(chatRepo, followRepo, userRepo, groupRepo, hub)
+	chatHandler := chat.NewHandler(chatRepo, followRepo, userRepo, groupRepo, notificationRepo, hub)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +84,7 @@ func New(config Config) (*App, error) {
 	mux.Handle("GET /follow-requests", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.ListPendingRequests)))
 	mux.Handle("POST /follow-requests/{id}/accept", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.AcceptRequest)))
 	mux.Handle("POST /follow-requests/{id}/reject", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.RejectRequest)))
+	mux.Handle("GET /users", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.ListUsers)))
 	mux.Handle("GET /users/lookup", http.HandlerFunc(followHandler.ResolveUser))
 	mux.Handle("GET /users/{id}/followers", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.ListFollowers)))
 	mux.Handle("GET /users/{id}/following", authMiddleware.RequireAuth(http.HandlerFunc(followHandler.ListFollowing)))
@@ -121,6 +122,7 @@ func New(config Config) (*App, error) {
 
 	mux.Handle("GET /ws", authMiddleware.RequireAuth(http.HandlerFunc(authHandler.WSHandler)))
 
+	mux.Handle("GET /messages/private/conversations", authMiddleware.RequireAuth(http.HandlerFunc(chatHandler.ListPrivateConversations)))
 	mux.Handle("GET /messages/private/{id}", authMiddleware.RequireAuth(http.HandlerFunc(chatHandler.GetPrivateMessages)))
 	mux.Handle("POST /messages/private/{id}", authMiddleware.RequireAuth(http.HandlerFunc(chatHandler.SendPrivateMessage)))
 	mux.Handle("GET /groups/{id}/messages", authMiddleware.RequireAuth(http.HandlerFunc(chatHandler.GetGroupMessages)))

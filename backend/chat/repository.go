@@ -130,6 +130,78 @@ func scanPrivateMessages(rows *sql.Rows) ([]*PrivateMessage, error) {
 	return messages, nil
 }
 
+func (r *Repository) ListPrivateConversations(userID int64) ([]PrivateConversation, error) {
+	rows, err := r.db.Query(`
+		WITH conversation_messages AS (
+			SELECT
+				pm.id,
+				pm.sender_id,
+				pm.receiver_id,
+				pm.content,
+				pm.created_at,
+				CASE
+					WHEN pm.sender_id = ? THEN pm.receiver_id
+					ELSE pm.sender_id
+				END AS other_user_id
+			FROM private_messages pm
+			WHERE pm.sender_id = ? OR pm.receiver_id = ?
+		),
+		latest_messages AS (
+			SELECT other_user_id, MAX(id) AS latest_id
+			FROM conversation_messages
+			GROUP BY other_user_id
+		)
+		SELECT
+			u.id,
+			u.email,
+			u.first_name,
+			u.last_name,
+			COALESCE(u.nickname, ''),
+			COALESCE(u.avatar_url, ''),
+			u.is_private,
+			cm.content,
+			cm.created_at
+		FROM latest_messages lm
+		JOIN conversation_messages cm ON cm.id = lm.latest_id
+		JOIN users u ON u.id = lm.other_user_id
+		WHERE u.id <> ?
+		ORDER BY cm.created_at DESC, cm.id DESC
+	`, userID, userID, userID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list private conversations: %w", err)
+	}
+	defer rows.Close()
+
+	var conversations []PrivateConversation
+	for rows.Next() {
+		var conversation PrivateConversation
+		var isPrivate int
+		if err := rows.Scan(
+			&conversation.ID,
+			&conversation.Email,
+			&conversation.FirstName,
+			&conversation.LastName,
+			&conversation.Nickname,
+			&conversation.AvatarURL,
+			&isPrivate,
+			&conversation.LatestMessage,
+			&conversation.LatestMessageAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan private conversation: %w", err)
+		}
+		conversation.IsPrivate = isPrivate == 1
+		conversations = append(conversations, conversation)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate private conversations: %w", err)
+	}
+	if conversations == nil {
+		conversations = []PrivateConversation{}
+	}
+
+	return conversations, nil
+}
+
 func (r *Repository) CreateGroupMessage(groupID, senderID int64, content string) (*GroupMessage, error) {
 	result, err := r.db.Exec(`
 		INSERT INTO group_messages (group_id, sender_id, content)

@@ -106,6 +106,46 @@ func (r *Repository) GetByIdentifier(login string) (User, error) {
 	return user, nil
 }
 
+func (r *Repository) ListExcept(userID int64) ([]User, error) {
+	rows, err := r.DB.Query(`
+		SELECT
+			id,
+			email,
+			first_name,
+			last_name,
+			date_of_birth,
+			avatar_url,
+			nickname,
+			about_me,
+			is_private,
+			created_at,
+			updated_at,
+			last_seen
+		FROM users
+		WHERE id <> ?
+		ORDER BY first_name COLLATE NOCASE, last_name COLLATE NOCASE, nickname COLLATE NOCASE
+	`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	defer rows.Close()
+
+	var users []User
+	for rows.Next() {
+		user, err := scanUser(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan user: %w", err)
+		}
+		users = append(users, user)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate users: %w", err)
+	}
+
+	return users, nil
+}
+
 func (r *Repository) GetByLogin(login string) (User, string, error) {
 	row := r.DB.QueryRow(`
 		SELECT

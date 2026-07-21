@@ -14,6 +14,7 @@ export function HomePage({
   followTargetLogin,
   pendingRequests,
   myFollowing,
+  allUsers,
   loading,
   onPostChange,
   onCreatePost,
@@ -22,6 +23,7 @@ export function HomePage({
   onFollowTargetChange,
   onFindProfile,
   onRequestDecision,
+  onFollowUser,
   onOpenProfile,
   isComposerOpen,
   onCloseCreatePost,
@@ -67,13 +69,16 @@ export function HomePage({
 
       <aside className="right-rail">
         <FollowPanel
+          currentUser={currentUser}
           followTargetLogin={followTargetLogin}
           pendingRequests={pendingRequests}
           myFollowing={myFollowing}
+          allUsers={allUsers}
           loading={loading}
           onFollowTargetChange={onFollowTargetChange}
           onFindProfile={onFindProfile}
           onRequestDecision={onRequestDecision}
+          onFollowUser={onFollowUser}
           onOpenProfile={onOpenProfile}
         />
       </aside>

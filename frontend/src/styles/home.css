@@ -286,6 +286,10 @@
 .home-layout .people-card {
   display: grid;
   gap: 1rem;
+  max-height: calc(100vh - 3.2rem);
+  overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(124, 58, 237, 0.44) rgba(10, 15, 26, 0.28);
 }
 
 .home-layout .people-card h3,
@@ -305,8 +309,43 @@
   border-top: 0;
 }
 
+.home-layout .people-scroll {
+  display: grid;
+  gap: 1rem;
+  min-height: 0;
+  max-height: clamp(280px, 48vh, 520px);
+  overflow-y: auto;
+  padding-right: 0.2rem;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(124, 58, 237, 0.44) rgba(10, 15, 26, 0.28);
+}
+
+.home-layout .people-scroll .people-section:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.home-layout .people-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.home-layout .people-scroll::-webkit-scrollbar-track {
+  background: rgba(10, 15, 26, 0.28);
+  border-radius: 999px;
+}
+
+.home-layout .people-scroll::-webkit-scrollbar-thumb {
+  background: rgba(124, 58, 237, 0.44);
+  border-radius: 999px;
+}
+
 .home-layout .people-section .mini-list {
   gap: 0.55rem;
+}
+
+.home-layout .people-empty {
+  margin: 0;
+  font-size: 0.88rem;
 }
 
 .home-layout .mini-request,
@@ -319,6 +358,13 @@
   align-items: center;
   gap: 0.65rem;
   background: rgba(10, 15, 26, 0.5);
+}
+
+.home-layout .people-user span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .home-layout .mini-user .text-button {

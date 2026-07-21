@@ -6,6 +6,7 @@ import { userLabel } from "../utils/helpers.jsx";
 export function ChatPage({
   currentUser,
   myFollowing,
+  privateConversations = [],
   chatForm,
   chatMessages,
   chatHasMore,
@@ -18,7 +19,8 @@ export function ChatPage({
   onSendChat,
   onOpenChatWithUser,
 }) {
-  const activeUser = myFollowing.find((user) => Number(user.id) === Number(chatForm.target_user_id));
+  const sidebarUsers = mergeSidebarUsers(currentUser, myFollowing, privateConversations);
+  const activeUser = sidebarUsers.find((user) => Number(user.id) === Number(chatForm.target_user_id));
   const activeName = activeUser ? userLabel(activeUser) : chatForm.target_login || "Messages";
   const activeMessages = chatMessages.filter((message) => {
     if (!chatForm.target_user_id) {
@@ -27,7 +29,14 @@ export function ChatPage({
     const targetID = Number(chatForm.target_user_id);
     return Number(message.sender_id) === targetID || Number(message.receiver_id) === targetID;
   });
-  const latestMessageByUser = myFollowing.reduce((acc, user) => {
+  const latestMessageByUser = sidebarUsers.reduce((acc, user) => {
+    if (user.latest_message || user.latest_message_at) {
+      acc[user.id] = {
+        content: user.latest_message,
+        created_at: user.latest_message_at,
+      };
+    }
+
     const latest = chatMessages
       .filter((message) => Number(message.sender_id) === Number(user.id) || Number(message.receiver_id) === Number(user.id))
       .at(-1);
@@ -62,13 +71,13 @@ export function ChatPage({
         </form>
 
         <div className="conversation-list">
-          {myFollowing.length === 0 ? (
+          {sidebarUsers.length === 0 ? (
             <div className="messages-empty-card">
               <strong>No users yet</strong>
               <p>Start a conversation by searching for a user.</p>
             </div>
           ) : (
-            myFollowing.map((user) => {
+            sidebarUsers.map((user) => {
               const isActive = Number(user.id) === Number(chatForm.target_user_id);
               const latestMessage = latestMessageByUser[user.id];
               return (
@@ -109,6 +118,45 @@ export function ChatPage({
       />
     </section>
   );
+}
+
+function mergeSidebarUsers(currentUser, followingUsers, conversations) {
+  const currentUserID = Number(currentUser?.id);
+  const byID = new Map();
+  const orderedUsers = [];
+
+  followingUsers.forEach((user) => {
+    const userID = Number(user.id);
+    if (!userID || userID === currentUserID || byID.has(userID)) {
+      return;
+    }
+
+    byID.set(userID, user);
+    orderedUsers.push(user);
+  });
+
+  conversations.forEach((conversation) => {
+    const userID = Number(conversation.id);
+    if (!userID || userID === currentUserID) {
+      return;
+    }
+
+    const existing = byID.get(userID);
+    const merged = existing ? { ...existing, ...conversation } : conversation;
+    if (existing) {
+      byID.set(userID, merged);
+      const index = orderedUsers.findIndex((user) => Number(user.id) === userID);
+      if (index >= 0) {
+        orderedUsers[index] = merged;
+      }
+      return;
+    }
+
+    byID.set(userID, merged);
+    orderedUsers.push(merged);
+  });
+
+  return orderedUsers;
 }
 
 function formatConversationTime(value) {

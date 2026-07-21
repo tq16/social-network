@@ -90,6 +90,7 @@ export function AppRoutes() {
   const [pendingRequests, setPendingRequests] = useState([]);
   const [myFollowers, setMyFollowers] = useState([]);
   const [myFollowing, setMyFollowing] = useState([]);
+  const [allUsers, setAllUsers] = useState([]);
   const [viewedProfile, setViewedProfile] = useState(null);
   const [profileList, setProfileList] = useState([]);
   const [profileListLoading, setProfileListLoading] = useState(false);
@@ -114,6 +115,7 @@ export function AppRoutes() {
   const [groupMessages, setGroupMessages] = useState([]);
   const [groupChatForm, setGroupChatForm] = useState(initialGroupChatForm);
   const [chatForm, setChatForm] = useState(initialChatForm);
+  const [privateConversations, setPrivateConversations] = useState([]);
   const [chatMessages, setChatMessages] = useState([]);
   const [chatHasMore, setChatHasMore] = useState(false);
   const [chatOffset, setChatOffset] = useState(0);
@@ -155,6 +157,8 @@ export function AppRoutes() {
       const isOpenConversation =
         activeTargetID && [incoming.sender_id, incoming.receiver_id].includes(activeTargetID);
 
+      upsertPrivateConversationFromMessage(incoming);
+      void loadPrivateConversations();
       showChatNotification(incoming);
 
       if (!isOpenConversation) {
@@ -218,6 +222,7 @@ export function AppRoutes() {
       }
 
       void loadMyNetwork(currentUser.id);
+      void loadUsers();
       void loadFeed();
       void loadMyPosts(currentUser.id);
       if (profileDetailID) {
@@ -282,6 +287,7 @@ export function AppRoutes() {
     if (currentUser) {
       void loadFeed();
       void loadMyNetwork(currentUser.id);
+      void loadUsers();
       void loadMyPosts(currentUser.id);
       void loadPendingFollowRequests();
       void loadGroups();
@@ -289,6 +295,7 @@ export function AppRoutes() {
       void loadGroupInvitations();
       void loadGroupJoinRequests();
       void loadNotifications();
+      void loadPrivateConversations();
     } else {
       clearTimeout(notificationTimerRef.current);
       setChatNotification(null);
@@ -296,6 +303,7 @@ export function AppRoutes() {
       setMyPosts([]);
       setMyFollowers([]);
       setMyFollowing([]);
+      setAllUsers([]);
       setViewedProfile(null);
       setProfileList([]);
       setProfileListLoading(false);
@@ -315,6 +323,7 @@ export function AppRoutes() {
       setGroupPostCommentLoading({});
       setGroupMessages([]);
       setGroupChatForm(initialGroupChatForm);
+      setPrivateConversations([]);
       setGroupPostForm(initialGroupPostForm);
       setGroupForm(initialGroupForm);
       setGroupEventForm(initialGroupEventForm);
@@ -435,6 +444,16 @@ export function AppRoutes() {
     setMyFollowing(followingData.following || []);
   }
 
+  async function loadUsers() {
+    try {
+      const data = await profileService.getUsers();
+      setAllUsers(data.users || []);
+    } catch (error) {
+      setAllUsers([]);
+      setStatus(error.message);
+    }
+  }
+
   async function handleToggleSelectedFollower(user) {
     setLoading(true);
     try {
@@ -505,7 +524,7 @@ export function AppRoutes() {
   }
 
   function senderNameForNotification(message) {
-    const knownUsers = [...myFollowers, ...myFollowing];
+    const knownUsers = [...myFollowers, ...myFollowing, ...privateConversations];
     const sender = knownUsers.find((user) => Number(user.id) === Number(message.sender_id));
     if (sender) {
       return userLabel(sender);
@@ -513,7 +532,7 @@ export function AppRoutes() {
     if (Number(chatForm.target_user_id) === Number(message.sender_id) && chatForm.target_login) {
       return chatForm.target_login;
     }
-    return "Unknown user";
+    return message.sender_id ? `User ${message.sender_id}` : "Unknown user";
   }
 
   function showChatNotification(message) {
@@ -768,7 +787,8 @@ export function AppRoutes() {
     }
   }
 
-  async function handleFollowProfile(userID) {
+  async function handleFollowProfile(userID, options = {}) {
+    const { refreshProfile = true } = options;
     setLoading(true);
     try {
       const data = await profileService.follow(userID);
@@ -776,7 +796,10 @@ export function AppRoutes() {
       if (currentUser) {
         await loadMyNetwork(currentUser.id);
       }
-      await loadViewedProfile(userID);
+      await loadUsers();
+      if (refreshProfile) {
+        await loadViewedProfile(userID);
+      }
       await loadFeed();
     } catch (error) {
       setStatus(error.message);
@@ -793,6 +816,7 @@ export function AppRoutes() {
       if (currentUser) {
         await loadMyNetwork(currentUser.id);
       }
+      await loadUsers();
       await loadViewedProfile(userID);
       await loadFeed();
     } catch (error) {
@@ -811,6 +835,7 @@ export function AppRoutes() {
       if (currentUser) {
         await loadMyNetwork(currentUser.id);
       }
+      await loadUsers();
       await loadFeed();
     } catch (error) {
       setStatus(error.message);
@@ -848,6 +873,54 @@ export function AppRoutes() {
     setChatOffset(offset + messages.length);
 
     return messages;
+  }
+
+  async function loadPrivateConversations() {
+    try {
+      const data = await chatService.getPrivateConversations();
+      setPrivateConversations(data.conversations || []);
+    } catch (error) {
+      setStatus(error.message);
+    }
+  }
+
+  function upsertPrivateConversationFromMessage(message, user = null) {
+    if (!currentUser || !message) {
+      return;
+    }
+
+    const currentUserID = Number(currentUser.id);
+    const senderID = Number(message.sender_id);
+    const receiverID = Number(message.receiver_id);
+    const otherUserID = senderID === currentUserID ? receiverID : senderID;
+    if (!otherUserID || otherUserID === currentUserID) {
+      return;
+    }
+
+    const knownUser =
+      user ||
+      privateConversations.find((item) => Number(item.id) === otherUserID) ||
+      myFollowing.find((item) => Number(item.id) === otherUserID) ||
+      myFollowers.find((item) => Number(item.id) === otherUserID) ||
+      null;
+
+    const fallbackLabel = knownUser ? userLabel(knownUser) : `User ${otherUserID}`;
+    const nextConversation = {
+      id: otherUserID,
+      email: knownUser?.email || "",
+      first_name: knownUser?.first_name || "",
+      last_name: knownUser?.last_name || "",
+      nickname: knownUser?.nickname || fallbackLabel,
+      avatar_url: knownUser?.avatar_url || "",
+      is_private: Boolean(knownUser?.is_private),
+      latest_message: message.content || "",
+      latest_message_at: message.created_at || "",
+    };
+
+    setPrivateConversations((prev) => {
+      const withoutExisting = prev.filter((item) => Number(item.id) !== otherUserID);
+      return [nextConversation, ...withoutExisting];
+    });
   }
 
   async function handleLoadChat(event) {
@@ -907,8 +980,9 @@ export function AppRoutes() {
     try {
       let targetUserID = chatForm.target_user_id;
       let targetLabel = chatForm.target_login;
+      let targetUser = null;
       if (!targetUserID) {
-        const targetUser = await resolveUser(chatForm.target_login);
+        targetUser = await resolveUser(chatForm.target_login);
         targetUserID = String(targetUser.id);
         targetLabel = targetUser.nickname || targetUser.email;
       }
@@ -917,6 +991,7 @@ export function AppRoutes() {
       if (data.message) {
         setChatOffset((offset) => offset + 1);
         setChatMessages((prev) => [...prev, data.message]);
+        upsertPrivateConversationFromMessage(data.message, targetUser);
       }
       setChatForm((prev) => ({
         ...prev,
@@ -1513,6 +1588,7 @@ export function AppRoutes() {
     setLoading(true);
     try {
       await loadPrivateChatPage(user.id);
+      await loadPrivateConversations();
       setChatForm((prev) => ({
         ...prev,
         target_user_id: String(user.id),
@@ -1578,8 +1654,6 @@ export function AppRoutes() {
         onUpdateProfile={handleUpdateProfile}
         onDeletePost={handleDeletePost}
         onOpenPost={openPostDrawer}
-        onOpenFollowers={(userID) => navigate(`/people/${userID}/followers`)}
-        onOpenFollowing={(userID) => navigate(`/people/${userID}/following`)}
         onRequestDecision={handleRequestDecision}
         onOpenProfile={(userID) => navigate(`/people/${userID}`)}
       />
@@ -1686,6 +1760,7 @@ export function AppRoutes() {
       <ChatPage
         currentUser={currentUser}
         myFollowing={myFollowing}
+        privateConversations={privateConversations}
         chatForm={chatForm}
         chatMessages={chatMessages}
         chatHasMore={chatHasMore}
@@ -1757,6 +1832,7 @@ export function AppRoutes() {
         followTargetLogin={followTargetLogin}
         pendingRequests={pendingRequests}
         myFollowing={myFollowing}
+        allUsers={allUsers}
         loading={loading}
         onPostChange={updatePostField}
         onCreatePost={handleCreatePost}
@@ -1765,6 +1841,7 @@ export function AppRoutes() {
         onFollowTargetChange={setFollowTargetLogin}
         onFindProfile={handleFindProfile}
         onRequestDecision={handleRequestDecision}
+        onFollowUser={(userID) => handleFollowProfile(userID, { refreshProfile: false })}
         onOpenProfile={(userID) => navigate(`/people/${userID}`)}
         isComposerOpen={isCreatePostOpen}
         onCloseCreatePost={() => setIsCreatePostOpen(false)}

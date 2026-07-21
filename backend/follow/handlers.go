@@ -79,6 +79,10 @@ func (h *Handler) FollowUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.sendSocialUpdate(targetUserID, "followed", currentUserID)
+		if err := h.notifyFollowCreated(currentUserID, targetUserID); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "failed to create notification")
+			return
+		}
 
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"message": "followed user successfully",
@@ -130,6 +134,32 @@ func (h *Handler) FollowUser(w http.ResponseWriter, r *http.Request) {
 		"message": "follow request sent",
 		"status":  "pending",
 	})
+}
+
+func (h *Handler) notifyFollowCreated(actorID, targetUserID int64) error {
+	if h.Notifications == nil || actorID == targetUserID {
+		return nil
+	}
+
+	actor, err := h.Users.GetByID(actorID)
+	if err != nil {
+		return err
+	}
+
+	notification, err := h.Notifications.CreateWithResult(notifications.CreateParams{
+		RecipientID: targetUserID,
+		ActorID:     &actorID,
+		Type:        "follow",
+		Title:       "New follower",
+		Message:     actorDisplayName(actor) + " followed you.",
+		EntityType:  "user",
+		EntityID:    actorID,
+	})
+	if err != nil {
+		return err
+	}
+	h.sendNotification(notification)
+	return nil
 }
 
 func (h *Handler) sendNotification(notification notifications.Notification) {
@@ -244,6 +274,24 @@ func (h *Handler) ListFollowing(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"following": users,
+	})
+}
+
+func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
+	currentUserID, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	users, err := h.Users.ListExcept(currentUserID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to load users")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"users": users,
 	})
 }
 

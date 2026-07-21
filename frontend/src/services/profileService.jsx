@@ -17,6 +17,10 @@ export function getProfile(userID) {
   return request(`/profiles/${userID}`);
 }
 
+export function getUsers() {
+  return request("/users");
+}
+
 export function getUserList(userID, type) {
   return request(`/users/${userID}/${type}`);
 }

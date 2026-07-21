@@ -11,16 +11,18 @@ import (
 	"social-network/backend/auth"
 	"social-network/backend/follow"
 	"social-network/backend/groups"
+	"social-network/backend/notifications"
 	"social-network/backend/users"
 	ws "social-network/backend/websocket"
 )
 
 type Handler struct {
-	Messages *Repository
-	Follows  *follow.Repository
-	Groups   *groups.Repository
-	Users    *users.Repository
-	Hub      *ws.Hub
+	Messages      *Repository
+	Follows       *follow.Repository
+	Groups        *groups.Repository
+	Users         *users.Repository
+	Notifications *notifications.Repository
+	Hub           *ws.Hub
 }
 
 type sendMessageRequest struct {
@@ -29,14 +31,33 @@ type sendMessageRequest struct {
 
 const defaultMessagePageSize = 10
 
-func NewHandler(messages *Repository, follows *follow.Repository, userRepo *users.Repository, groupRepo *groups.Repository, hub *ws.Hub) *Handler {
+func NewHandler(messages *Repository, follows *follow.Repository, userRepo *users.Repository, groupRepo *groups.Repository, notificationRepo *notifications.Repository, hub *ws.Hub) *Handler {
 	return &Handler{
-		Messages: messages,
-		Follows:  follows,
-		Groups:   groupRepo,
-		Users:    userRepo,
-		Hub:      hub,
+		Messages:      messages,
+		Follows:       follows,
+		Groups:        groupRepo,
+		Users:         userRepo,
+		Notifications: notificationRepo,
+		Hub:           hub,
 	}
+}
+
+func (h *Handler) ListPrivateConversations(w http.ResponseWriter, r *http.Request) {
+	currentUserID, ok := auth.UserIDFromContext(r.Context())
+	if !ok {
+		writeJSONError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+
+	conversations, err := h.Messages.ListPrivateConversations(currentUserID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to load conversations")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"conversations": conversations,
+	})
 }
 
 func (h *Handler) GetPrivateMessages(w http.ResponseWriter, r *http.Request) {
@@ -115,10 +136,43 @@ func (h *Handler) SendPrivateMessage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.Hub.SendPrivateMessage(targetUserID, message)
+	if err := h.notifyPrivateMessageSent(currentUserID, targetUserID, message.ID); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "failed to create notification")
+		return
+	}
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"message": message,
 	})
+}
+
+func (h *Handler) notifyPrivateMessageSent(senderID, receiverID, messageID int64) error {
+	if h.Notifications == nil || senderID == receiverID {
+		return nil
+	}
+
+	sender, err := h.Users.GetByID(senderID)
+	if err != nil {
+		return err
+	}
+
+	notification, err := h.Notifications.CreateWithResult(notifications.CreateParams{
+		RecipientID: receiverID,
+		ActorID:     &senderID,
+		Type:        "private_message",
+		Title:       "Private message",
+		Message:     displayChatName(sender.Nickname, sender.FirstName, sender.LastName, sender.Email) + " sent you a private message.",
+		EntityType:  "private_message",
+		EntityID:    messageID,
+	})
+	if err != nil {
+		return err
+	}
+
+	if h.Hub != nil {
+		h.Hub.SendNotification(receiverID, notification)
+	}
+	return nil
 }
 
 func (h *Handler) GetGroupMessages(w http.ResponseWriter, r *http.Request) {
